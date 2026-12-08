@@ -1,0 +1,135 @@
+{
+ "cut": "2026-04-01",
+ "early_pitches": 1233026,
+ "late_pitches": 1128722,
+ "pitch_level_late": {
+  "old_stuff": {
+   "corr_with_-rv": 0.123,
+   "corr_with_whiff": 0.0651
+  },
+  "new_stuff": {
+   "corr_with_-rv": 0.133,
+   "corr_with_whiff": 0.1398
+  },
+  "old_loc": {
+   "corr_with_-rv": 0.0902,
+   "corr_with_whiff": 0.0116
+  },
+  "new_loc": {
+   "corr_with_-rv": 0.2086,
+   "corr_with_whiff": 0.0977
+  }
+ },
+ "forecast_pitcher": {
+  "groups": 2778,
+  "old_stuff": {
+   "future_rv": 0.163,
+   "future_rv_ci95": [
+    0.127,
+    0.197
+   ],
+   "future_whiff": 0.255,
+   "future_csw": 0.327
+  },
+  "new_stuff": {
+   "future_rv": 0.222,
+   "future_rv_ci95": [
+    0.189,
+    0.256
+   ],
+   "future_whiff": 0.405,
+   "future_csw": 0.321
+  },
+  "old_loc": {
+   "future_rv": 0.089,
+   "future_rv_ci95": [
+    0.053,
+    0.127
+   ],
+   "future_whiff": 0.063,
+   "future_csw": 0.045
+  },
+  "new_loc": {
+   "future_rv": 0.119,
+   "future_rv_ci95": [
+    0.078,
+    0.156
+   ],
+   "future_whiff": 0.118,
+   "future_csw": 0.098
+  },
+  "past_rv": {
+   "future_rv": 0.171,
+   "future_rv_ci95": [
+    0.138,
+    0.211
+   ],
+   "future_whiff": 0.212,
+   "future_csw": 0.206
+  },
+  "stuff_new_minus_old": {
+   "mean": 0.06,
+   "ci95": [
+    0.027,
+    0.093
+   ],
+   "p_new_better": 0.999
+  }
+ },
+ "forecast_pitch_type": {
+  "groups": 4803,
+  "old_stuff": {
+   "future_rv": 0.126,
+   "future_rv_ci95": [
+    0.097,
+    0.157
+   ],
+   "future_whiff": 0.334,
+   "future_csw": 0.427
+  },
+  "new_stuff": {
+   "future_rv": 0.178,
+   "future_rv_ci95": [
+    0.153,
+    0.204
+   ],
+   "future_whiff": 0.386,
+   "future_csw": 0.331
+  },
+  "old_loc": {
+   "future_rv": -0.015,
+   "future_rv_ci95": [
+    -0.042,
+    0.012
+   ],
+   "future_whiff": -0.228,
+   "future_csw": -0.149
+  },
+  "new_loc": {
+   "future_rv": 0.098,
+   "future_rv_ci95": [
+    0.072,
+    0.127
+   ],
+   "future_whiff": 0.174,
+   "future_csw": 0.172
+  },
+  "past_rv": {
+   "future_rv": 0.129,
+   "future_rv_ci95": [
+    0.103,
+    0.154
+   ],
+   "future_whiff": 0.187,
+   "future_csw": 0.174
+  },
+  "stuff_new_minus_old": {
+   "mean": 0.053,
+   "ci95": [
+    0.028,
+    0.081
+   ],
+   "p_new_better": 1.0
+  }
+ }
+}

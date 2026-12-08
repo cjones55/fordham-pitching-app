@@ -87,7 +87,7 @@ RENAME_MAP = {
 STUFF_FEATURES = ["Velo","IVB","HB","Spin","RelH","RelS","Ext","VAA","HAA"]
 
 
-def load_models(models_dir: Path = Path("models"), version=None):
+def load_models(models_dir: Path = Path(__file__).resolve().parent.parent / "models", version=None):
     """Stuff+/Loc+ models. v2 (MLP ensemble + fixed Loc+) is used when its files exist.
 
     Set PITCH_MODELS_VERSION=1 (or pass version=1) to fall back to the original LightGBM models.
