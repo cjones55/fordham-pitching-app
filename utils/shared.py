@@ -87,7 +87,19 @@ RENAME_MAP = {
 STUFF_FEATURES = ["Velo","IVB","HB","Spin","RelH","RelS","Ext","VAA","HAA"]
 
 
-def load_models(models_dir: Path = Path("models")):
+def load_models(models_dir: Path = Path("models"), version=None):
+    """Stuff+/Loc+ models. v2 (MLP ensemble + fixed Loc+) is used when its files exist.
+
+    Set PITCH_MODELS_VERSION=1 (or pass version=1) to fall back to the original LightGBM models.
+    """
+    import os
+    version = version or int(os.environ.get("PITCH_MODELS_VERSION", "2"))
+    if version == 2:
+        from utils.pitch_models import load_v2
+        v2 = load_v2(models_dir)
+        if v2 is not None:
+            stuff, loc, meta = v2
+            return stuff, meta, loc, meta
     stuff_model = joblib.load(models_dir / "stuff_lgbm_model.pkl")
     stuff_league = joblib.load(models_dir / "stuff_lgbm_league.pkl")
     loc_model = joblib.load(models_dir / "location_lgbm_model.pkl")
@@ -175,6 +187,9 @@ def add_flags(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def compute_stuffplus(df: pd.DataFrame, stuff_model, stuff_league) -> pd.DataFrame:
+    if stuff_league.get("version") == 2:
+        from utils.pitch_models import compute_stuff_v2
+        return compute_stuff_v2(df, stuff_model, stuff_league)
     mu = stuff_league["mean"]
     sigma = stuff_league["std"] if stuff_league["std"] > 0 else 1.0
 
@@ -186,6 +201,12 @@ def compute_stuffplus(df: pd.DataFrame, stuff_model, stuff_league) -> pd.DataFra
 
 
 def compute_locationplus(df: pd.DataFrame, loc_model, loc_league) -> pd.DataFrame:
+    if loc_league.get("version") == 2:
+        df["Balls"] = pd.to_numeric(df.get("Balls", 0), errors="coerce").fillna(0).astype(int)
+        df["Strikes"] = pd.to_numeric(df.get("Strikes", 0), errors="coerce").fillna(0).astype(int)
+        from utils.pitch_models import compute_loc_v2
+        return compute_loc_v2(df, loc_model, loc_league)
+
     mu = loc_league["mean"]
     sigma = loc_league["std"] if loc_league["std"] > 0 else 1.0
 
