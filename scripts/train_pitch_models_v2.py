@@ -202,15 +202,10 @@ def main():
     print(d["split"].value_counts().to_dict(), f"{time.time() - t0:.0f}s", flush=True)
 
     tr = d["split"].eq("train")
-    sign = np.where(d["PitcherThrows"].eq("Left"), -1.0, 1.0)
-    vaa_coef = fit_lin(d.loc[tr, "VAA"].to_numpy(),
-                       np.column_stack([d.loc[tr, "PlateLocHeight"], d.loc[tr, "Velo"]]))
-    haa_coef = fit_lin((d["HAA"] * sign)[tr].to_numpy(),
-                       np.column_stack([(d["PlateLocSide"] * sign)[tr], (d["RelS"] * sign)[tr]]))
     need = ["Velo", "IVB", "HB", "Spin", "RelH", "RelS", "Ext", "VAA", "HAA", "PlateLocSide", "PlateLocHeight",
             "Balls", "Strikes", "PitcherThrows", "BatterSide", "pitch_abbr", "Pitcher", "PitcherTeam"]
-    f = pm.add_features(d[need], vaa_coef, haa_coef)
-    f = f[pm.STUFF_V2_FEATURES + [c for c in pm.LOC_V2_FEATURES if c not in pm.STUFF_V2_FEATURES]].copy()
+    f = pm.add_features(d[need])
+    f = f[list(dict.fromkeys(pm.STUFF_V2_FEATURES + pm.LOC_V2_FEATURES + pm.PITCHING_V2_FEATURES))].copy()
     f["pkey"] = d["pkey"]
 
     # ---------------- Stuff+ MLP ensemble ----------------
@@ -269,21 +264,33 @@ def main():
     print("  validation pick:", choice, "->", stuff_kind, flush=True)
     f["stuff_rv"] = f[f"stuff_rv_{stuff_kind}"]
 
-    # ---------------- Pitching+ (blend fit on validation pitchers) ----------------
-    pc = fit_lin(d.loc[va, "rv"].to_numpy(), f.loc[va, ["stuff_rv", "loc_rv"]].to_numpy())
-    f["pitching_rv"] = pc[0] + pc[1] * f["stuff_rv"] + pc[2] * f["loc_rv"]
+    # ---------------- Pitching+ (its own model: stuff + location + count + platoon) ----------------
+    lgb_pit = lgb.LGBMRegressor(n_estimators=1500, learning_rate=0.1, max_bin=127, num_leaves=63,
+                                min_child_samples=200, subsample=0.8, subsample_freq=1, colsample_bytree=0.8,
+                                verbose=-1)
+    Xp = f[pm.PITCHING_V2_FEATURES]
+    lgb_pit.fit(Xp[tr], d.loc[tr, "rv"], eval_set=[(Xp[va], d.loc[va, "rv"])], categorical_feature=["ptype"],
+                callbacks=[lgb.early_stopping(30, verbose=False), lgb.log_evaluation(100)])
+    f["pitching_rv"] = lgb_pit.predict(Xp)
+    if not args.quick:
+        joblib.dump(lgb_pit, MODELS / "pitching_lgbm_v2.pkl")
+    print("  pitching LightGBM done", flush=True)
 
     # ---------------- Scales ----------------
     trv = f[tr | va]
-    meta = {"version": 2, "trained_on": f"{int(tr.sum()):,} D1 pitches (2026), pitcher-held-out validation",
-            "stuff_model": stuff_kind, "stuff_validation_pick": choice,
-            "vaa_coef": vaa_coef, "haa_coef": haa_coef, "count_values": count_values}
+    meta = {"version": 2, "design": "FanGraphs Stuff+/Location+/Pitching+ (10 pts = 1 pitch-level SD)",
+            "trained_on": f"{int(tr.sum()):,} D1 pitches (2026), pitcher-held-out validation",
+            "stuff_model": stuff_kind, "stuff_validation_pick": choice, "count_values": count_values}
     for name, col in [("stuff", "stuff_rv"), ("loc", "loc_rv"), ("pitching", "pitching_rv"),
                       ("stuff_mlp", "stuff_rv_mlp"), ("stuff_lgb", "stuff_rv_lgb"), ("stuff_hyb", "stuff_rv_hyb")]:
         m, s = float(trv[col].mean()), float(trv[col].std())
-        meta[name] = {"mean": m, "std": s, "scale": group_scale(trv, col, m, s)}
-        f[name + "_plus"] = 100 - meta[name]["scale"] * (f[col] - m) / s
-    meta["pitching"]["coef"] = pc
+        meta[name] = {"mean": m, "std": s}
+        center = m
+        if name == "loc":     # Location+ is centered at 100 within each pitch type
+            by = trv.groupby(f.loc[tr | va, "ptype"])[col].mean()
+            meta[name]["mean_by_ptype"] = {str(int(k)): float(v) for k, v in by.items()}
+            center = f["ptype"].map(by).fillna(m)
+        f[name + "_plus"] = 100 - 10.0 * (f[col] - center) / s
 
     # ---------------- v1 grades for comparison ----------------
     sm, sl, lm, ll = load_models(MODELS, version=1)

@@ -72,11 +72,7 @@ def test_time():
     va = early & d["pkey"].isin(va_keys).to_numpy()
     tr = early & ~va
 
-    sign = np.where(d["PitcherThrows"].eq("Left"), -1.0, 1.0)
-    vaa = T.fit_lin(d.loc[tr, "VAA"].to_numpy(), np.column_stack([d.loc[tr, "PlateLocHeight"], d.loc[tr, "Velo"]]))
-    haa = T.fit_lin((d["HAA"] * sign)[tr].to_numpy(),
-                    np.column_stack([(d["PlateLocSide"] * sign)[tr], (d["RelS"] * sign)[tr]]))
-    f = pm.add_features(d[NEED], vaa, haa)
+    f = pm.add_features(d[NEED])
     X = f[pm.STUFF_V2_FEATURES].to_numpy(dtype=np.float32)
     lo, hi = np.percentile(X[tr], 0.5, axis=0), np.percentile(X[tr], 99.5, axis=0)
     Xc = np.clip(X, lo, hi)
@@ -102,10 +98,16 @@ def test_time():
                                          eval_set=[(f.loc[va, pm.LOC_V2_FEATURES], d.loc[va, "rv"])],
                                          categorical_feature=["ptype"],
                                          callbacks=[lgb.early_stopping(30, verbose=False)])
+    gp = lgb.LGBMRegressor(**params).fit(f.loc[tr, pm.PITCHING_V2_FEATURES], d.loc[tr, "rv"],
+                                         eval_set=[(f.loc[va, pm.PITCHING_V2_FEATURES], d.loc[va, "rv"])],
+                                         categorical_feature=["ptype"],
+                                         callbacks=[lgb.early_stopping(30, verbose=False)])
     g = pd.DataFrame({"pkey": d["pkey"], "pitch_abbr": d["pitch_abbr"], "late": late,
                       "rv": d["rv"], "whiff": d["whiff"], "csw": d["csw"]})
     g["new_stuff"] = -(0.5 * (mlp + gs.predict(f[pm.STUFF_V2_FEATURES])))
-    g["new_loc"] = -gl.predict(f[pm.LOC_V2_FEATURES])
+    lp = gl.predict(f[pm.LOC_V2_FEATURES])
+    g["new_loc"] = -(lp - pd.Series(lp).groupby(f["ptype"].to_numpy()).transform("mean").to_numpy())
+    g["new_pitching"] = -gp.predict(f[pm.PITCHING_V2_FEATURES])
     g["old_stuff"], g["old_loc"] = v1_grades(d)
     g["past_rv"] = -g["rv"]
 
@@ -114,17 +116,18 @@ def test_time():
     L = g[late]
     res["pitch_level_late"] = {c: {"corr_with_-rv": round(corr(L[c], -L["rv"]), 4),
                                    "corr_with_whiff": round(corr(L[c], L["whiff"]), 4)}
-                               for c in ["old_stuff", "new_stuff", "old_loc", "new_loc"]}
+                               for c in ["old_stuff", "new_stuff", "old_loc", "new_loc", "new_pitching"]}
     # forecasting: early-season mean grade -> late-season results
     for level, keys_ in [("pitcher", ["pkey"]), ("pitch_type", ["pkey", "pitch_abbr"])]:
         e = g[~g["late"]].groupby(keys_).agg(n=("rv", "size"), **{c: (c, "mean") for c in
-                                             ["old_stuff", "new_stuff", "old_loc", "new_loc", "past_rv"]})
+                                             ["old_stuff", "new_stuff", "old_loc", "new_loc", "new_pitching",
+                                              "past_rv"]})
         l = g[g["late"]].groupby(keys_).agg(n2=("rv", "size"), rv2=("rv", "mean"), whiff2=("whiff", "mean"),
                                             csw2=("csw", "mean"))
         m = e.join(l, how="inner")
         m = m[(m["n"] >= 100) & (m["n2"] >= 100)] if level == "pitcher" else m[(m["n"] >= 50) & (m["n2"] >= 50)]
         res[f"forecast_{level}"] = {"groups": len(m)}
-        for c in ["old_stuff", "new_stuff", "old_loc", "new_loc", "past_rv"]:
+        for c in ["old_stuff", "new_stuff", "old_loc", "new_loc", "new_pitching", "past_rv"]:
             boot = []
             rng = np.random.default_rng(0)
             for _ in range(500):
@@ -194,6 +197,46 @@ def test_holdout():
                             for c in ["new_stuff", "new_loc", "new_pitching", "old_stuff", "old_loc"]}
     s["missing_share"] = {c: round(float(t[c].isna().mean()), 4) for c in ["new_stuff", "new_loc"]}
     res["sanity"] = s
+
+    # 3) separation: Stuff+ should not move with where a pitch was thrown; Loc+ should not move with stuff
+    from sklearn.ensemble import HistGradientBoostingRegressor as HGB
+    from sklearn.metrics import r2_score
+    sep = {}
+    grp = t.groupby(["pkey", "pitch_abbr"])
+    zone = t["PlateLocSide"].abs().lt(0.83) & t["PlateLocHeight"].between(1.5, 3.5)
+    px = t["PlateLocSide"] * np.where(t["PitcherThrows"].eq("Left"), -1, 1)
+    XL = np.column_stack([px, t["PlateLocHeight"]])
+    XS = np.column_stack([t["Velo"], t["IVB"], t["HB"] * np.where(t["PitcherThrows"].eq("Left"), -1, 1),
+                          t["Spin"], t["Ext"]])
+    for c in ["old_stuff", "new_stuff"]:
+        w = (t[c] - grp[c].transform("mean")).fillna(0).to_numpy()
+        h = HGB(max_iter=150).fit(XL[::2], w[::2])
+        sep[c] = {"within_pitch_in_zone_minus_out": round(float(w[zone.to_numpy()].mean() - w[~zone.to_numpy()].mean()), 1),
+                  "within_pitch_share_explained_by_location": round(float(r2_score(w[1::2], h.predict(XL[1::2]))), 3)}
+    for c in ["old_loc", "new_loc"]:
+        y = t[c].fillna(t[c].mean()).to_numpy()
+        h = HGB(max_iter=150).fit(XS[::2], y[::2])
+        sep[c] = {"share_explained_by_stuff": round(float(r2_score(y[1::2], h.predict(XS[1::2]))), 3)}
+    p = t.groupby("pkey").agg(n=("rv", "size"), S=("new_stuff", "mean"), L=("new_loc", "mean"),
+                              oS=("old_stuff", "mean"), oL=("old_loc", "mean"), z=("PlateLocHeight", "size"))
+    p = p[p["n"] >= 300]
+    sep["pitcher_corr_stuff_vs_loc"] = {"new": round(float(p["S"].corr(p["L"])), 3), "old": round(float(p["oS"].corr(p["oL"])), 3)}
+    res["separation"] = sep
+
+    # 4) scale: spread of averages at each level
+    t = t.assign(game=t["Date"].astype(str) + t["pkey"])
+    sc = {}
+    for c in ["new_stuff", "new_loc", "new_pitching", "old_stuff", "old_loc"]:
+        row = {"pitch_mean": round(float(t[c].mean()), 1), "pitch_sd": round(float(t[c].std()), 1)}
+        for name, keys_, mn in [("outing_15", ["game"], 15), ("pitch_type_100", ["pkey", "pitch_abbr"], 100),
+                                ("pitcher_300", ["pkey"], 300)]:
+            a = t.groupby(keys_)[c].agg(["mean", "size"])
+            a = a.loc[a["size"] >= mn, "mean"]
+            row[name] = {"sd": round(float(a.std()), 1), "p5": round(float(a.quantile(.05)), 1),
+                         "p95": round(float(a.quantile(.95)), 1)}
+        sc[c] = row
+    sc["stuff_by_pitch_type"] = t.groupby("pitch_abbr")["new_stuff"].mean().round(1).to_dict()
+    res["scale"] = sc
     return res
 
 

@@ -3,16 +3,18 @@
 """
 Stuff+ / Location+ v2.
 
-Built from the CISC 6000 deep learning study ("Can a Neural Network Grade a Pitch?"):
-  * Stuff+    = deep ensemble of small MLPs (numpy at inference, no torch needed in the app)
-                trained on ~2.4M D1 pitches, target = pitch run value (count-based).
-                Features are handedness-normalized, include fastball-relative arsenal
-                differences, and use approach angles *residualized on plate location*
-                so Stuff+ no longer secretly grades location.
-  * Location+ = LightGBM on plate location (batter-relative), count, pitch type and
-                platoon, same run-value target, early-stopped, fixed pitch-type vocabulary.
-  * Both grades: higher = better for the pitcher. 100 = D1 average. The scale is set so a
-    pitcher's pitch type over a full season (100+ pitches) has a D1 SD of 10 points.
+Follows the FanGraphs Stuff+ / Location+ / Pitching+ design (library.fangraphs.com, "Stuff+,
+Location+, and Pitching+ Primer"), fit to college TrackMan data, with modeling choices from the
+CISC 6000 deep learning study ("Can a Neural Network Grade a Pitch?"):
+  * Stuff+    = physical traits only: velocity, movement, spin, release point, extension, and
+                velocity/movement differences from the pitcher's primary fastball. No plate
+                location and no approach angles (they let a model rebuild location).
+                Average of a 5-network MLP ensemble and an early-stopped LightGBM.
+  * Location+ = plate location only, adjusted for count and pitch type, centered at 100 for
+                each pitch type. No velocity, movement or batter handedness.
+  * Pitching+ = its own model on physical traits + location + count + batter handedness.
+  * All three: target = count-based pitch run value; higher = better for the pitcher;
+    100 = D1 average; 10 points = one pitch-level standard deviation (FanGraphs scale).
 
 Everything here works on the app's cleaned frame (after utils.shared.basic_clean, i.e. the
 renamed columns Velo / IVB / HB / Spin / RelH / RelS / Ext / VAA / HAA).
@@ -28,15 +30,13 @@ import pandas as pd
 PITCH_TYPES = ["FB", "SI", "FC", "SL", "SW", "CU", "CH", "SP"]
 FASTBALLS = ("FB", "SI")
 
+STUFF_RAW = ["Velo", "IVB", "HB", "Spin", "RelH", "RelS", "Ext"]
 STUFF_V2_FEATURES = [
     "Velo", "IVB", "HB_n", "Spin", "RelH", "RelS_n", "Ext",
-    "VAA_x", "HAA_x",
     "velo_diff", "ivb_diff", "hb_diff",
 ]
-LOC_V2_FEATURES = [
-    "px_b", "PlateLocHeight", "Balls", "Strikes",
-    "same_side", "is_lhp", "ptype",
-]
+LOC_V2_FEATURES = ["px_p", "PlateLocHeight", "Balls", "Strikes", "ptype"]
+PITCHING_V2_FEATURES = STUFF_V2_FEATURES + ["px_b", "PlateLocHeight", "Balls", "Strikes", "same_side", "ptype"]
 
 # ------------------------------------------------------------
 # Run values (batter's perspective, runs). Count values are learned
@@ -66,6 +66,7 @@ def _side(s):
 # ------------------------------------------------------------
 def add_features(df: pd.DataFrame, vaa_coef=None, haa_coef=None,
                  group_cols=("Pitcher", "PitcherTeam")) -> pd.DataFrame:
+    # vaa_coef / haa_coef are accepted for backward compatibility and ignored.
     """Adds STUFF_V2_FEATURES and LOC_V2_FEATURES columns. Returns a copy."""
     d = df.copy()
     for c in ["Velo", "IVB", "HB", "Spin", "RelH", "RelS", "Ext", "VAA", "HAA",
@@ -83,17 +84,13 @@ def add_features(df: pd.DataFrame, vaa_coef=None, haa_coef=None,
     d["same_side"] = (throws == bats).astype(float)
     d["HB_n"] = d["HB"] * sign
     d["RelS_n"] = d["RelS"] * sign
-    d["HAA_n"] = d["HAA"] * sign
-    # Location relative to the batter: positive = inside to that batter.
+    # Location relative to the batter (positive = inside) and to the pitcher (positive = arm side).
     d["px_b"] = d["PlateLocSide"] * np.where(bats.eq("Left"), 1.0, -1.0)
+    d["px_p"] = d["PlateLocSide"] * sign
 
-    # Approach angles minus what plate location alone explains (leak fix).
-    vc = vaa_coef if vaa_coef is not None else [0.0, 0.0, 0.0]
-    hc = haa_coef if haa_coef is not None else [0.0, 0.0, 0.0]
-    z = d["PlateLocHeight"].fillna(2.5)
-    x = (d["PlateLocSide"] * sign).fillna(0.0)
-    d["VAA_x"] = d["VAA"] - (vc[0] + vc[1] * z + vc[2] * d["Velo"].fillna(85))
-    d["HAA_x"] = d["HAA_n"] - (hc[0] + hc[1] * x + hc[2] * d["RelS_n"].fillna(1.5))
+    # No approach angles: with release point and movement they let a model rebuild plate
+    # location (tested: R^2 0.99 for plate side), so Stuff+ would grade command. FanGraphs
+    # leaves them out too; release point x movement carries the "flat fastball" signal.
 
     # Arsenal context: difference from this pitcher's primary fastball.
     pt = d["pitch_abbr"].astype(str) if "pitch_abbr" in d.columns else pd.Series("FB", index=d.index)
@@ -220,43 +217,47 @@ def load_v2(models_dir: Path):
     meta = json.loads(meta_p.read_text())
     stuff = MLPEnsemble(models_dir / "stuff_mlp_v2.npz", meta)
     loc = joblib.load(models_dir / "location_lgbm_v2.pkl")
+    loc.pitching = joblib.load(models_dir / "pitching_lgbm_v2.pkl")
     if meta.get("stuff_model", "mlp") != "mlp":
         stuff.lgb = joblib.load(models_dir / "stuff_lgbm_v2.pkl")
     return stuff, loc, meta
 
 
+def _plus(rv, mean, sd):
+    """FanGraphs scale: 100 = average, 10 points = one pitch-level SD, higher = fewer runs."""
+    return 100 - 10.0 * (rv - mean) / sd
+
+
 def compute_stuff_v2(df: pd.DataFrame, stuff: "MLPEnsemble", meta: dict) -> pd.DataFrame:
-    """Adds stuff_rv, Stuff+ and Stuff+_sd (spread across the ensemble) in place and returns df."""
-    f = add_features(df, meta["vaa_coef"], meta["haa_coef"])
-    Xs = f[STUFF_V2_FEATURES].to_numpy(dtype=float)
-    ok = ~np.isnan(Xs[:, :9]).any(axis=1)
-    members = stuff.predict_members(np.nan_to_num(Xs, nan=0.0))
-    kind = meta.get("stuff_model", "mlp")
+    """Adds stuff_rv, Stuff+ and Stuff+_sd (spread across the 5 networks) in place."""
+    f = add_features(df)
+    ok = f[STUFF_RAW].notna().all(axis=1).to_numpy()
+    Xs = np.nan_to_num(f[STUFF_V2_FEATURES].to_numpy(dtype=float), nan=0.0)
+    members = stuff.predict_members(Xs)
     rv = members.mean(axis=1)
+    kind = meta.get("stuff_model", "mlp")
     if kind != "mlp":
-        rv_lgb = stuff.lgb.predict(pd.DataFrame(np.nan_to_num(Xs, nan=0.0), columns=STUFF_V2_FEATURES))
+        rv_lgb = stuff.lgb.predict(pd.DataFrame(Xs, columns=STUFF_V2_FEATURES))
         rv = rv_lgb if kind == "lgb" else 0.5 * (rv + rv_lgb)
     s = meta["stuff"]
     df["stuff_rv"] = np.where(ok, rv, np.nan)
-    df["Stuff+"] = np.where(ok, 100 - s["scale"] * (rv - s["mean"]) / s["std"], np.nan)    # low run value = good
-    # Model uncertainty: spread of the 5 network grades on this pitch, in Stuff+ points.
-    m = meta["stuff_mlp"]
-    df["Stuff+_sd"] = np.where(ok, (m["scale"] * members / m["std"]).std(axis=1), np.nan)
+    df["Stuff+"] = np.where(ok, _plus(rv, s["mean"], s["std"]), np.nan)
+    df["Stuff+_sd"] = np.where(ok, (10.0 * members / s["std"]).std(axis=1), np.nan)
     return df
 
 
 def compute_loc_v2(df: pd.DataFrame, loc, meta: dict) -> pd.DataFrame:
-    """Adds loc_rv and Loc+ (and Pitching+ when Stuff+ v2 already ran) in place and returns df."""
-    f = add_features(df, meta["vaa_coef"], meta["haa_coef"])
-    Xl = f[LOC_V2_FEATURES]
-    ok = Xl[["px_b", "PlateLocHeight"]].notna().all(axis=1).to_numpy()
-    pred = loc.predict(Xl)
+    """Adds loc_rv and Loc+ (centered at 100 for each pitch type), and Pitching+ when available."""
+    f = add_features(df)
+    ok = f[["px_p", "PlateLocHeight"]].notna().all(axis=1).to_numpy()
+    pred = loc.predict(f[LOC_V2_FEATURES])
     L = meta["loc"]
+    pt_mean = f["ptype"].map({int(k): v for k, v in L["mean_by_ptype"].items()}).fillna(L["mean"]).to_numpy()
     df["loc_rv"] = np.where(ok, pred, np.nan)
-    df["Loc+"] = np.where(ok, 100 - L["scale"] * (pred - L["mean"]) / L["std"], np.nan)
-    if "stuff_rv" in df.columns:
+    df["Loc+"] = np.where(ok, _plus(pred, pt_mean, L["std"]), np.nan)
+    if getattr(loc, "pitching", None) is not None:
+        okp = ok & f[STUFF_RAW].notna().all(axis=1).to_numpy()
+        pp = loc.pitching.predict(f[PITCHING_V2_FEATURES])
         P = meta["pitching"]
-        c = P["coef"]
-        prv = c[0] + c[1] * df["stuff_rv"] + c[2] * df["loc_rv"]
-        df["Pitching+"] = 100 - P["scale"] * (prv - P["mean"]) / P["std"]
+        df["Pitching+"] = np.where(okp, _plus(pp, P["mean"], P["std"]), np.nan)
     return df

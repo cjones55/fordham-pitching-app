@@ -13989,7 +13989,7 @@ def glossary_page():
     st.title("Advanced Stats Glossary")
 
     st.markdown("### Outing Grading System")
-    st.caption("Three separate letter grades evaluate each pitcher outing from different angles. All three use an A+ through F scale anchored to D1 averages.")
+    st.caption("Three separate letter grades evaluate each pitcher outing from different angles. All three use an A+ through F scale anchored to D1 averages. Section 4 explains the Stuff+, Location+ and Pitching+ models.")
 
     with st.expander("1. Outing Grade — comprehensive, run-independent quality score", expanded=True):
         st.markdown("""
@@ -14022,8 +14022,8 @@ def glossary_page():
 - **FPS%** (10%): First-pitch strike rate · D1 avg = 58% · 2.0 pts per % above average · 65% FPS → score ~114
 
 **Pitch Models (15%) — already 100-centered:**
-- **Stuff+** (8%): Raw pitch quality from the LightGBM model — used at face value since 100 already equals D1 average
-- **Loc+** (7%): Command quality from the LightGBM model — same 100-centered scale
+- **Stuff+** (8%): Raw pitch quality from the Stuff+ model — used at face value since 100 already equals D1 average
+- **Loc+** (7%): Location quality from the Location+ model — same 100-centered scale
 
 **Letter grade cutoffs (combined score → grade):**
 
@@ -14049,9 +14049,9 @@ def glossary_page():
 **Why it exists as a separate grade:** Outing Grade blends stuff with results. Pure Stuff Grade isolates the arsenal. A pitcher can throw elite stuff (A) but walk too many batters for a strong Outing Grade. Conversely, a finesse pitcher who locates precisely might earn a B Outing Grade while only grading C+ on pure stuff. The two grades together tell a more complete story: *how good is the arsenal, and how well did the pitcher deploy it?*
 
 **The single input — Stuff+:**
-- Stuff+ is a LightGBM model trained on D1 TrackMan data
-- Inputs: velocity, induced vertical break, horizontal break, spin rate, release height, release extension, and pitch type
-- **100 = D1 average.** Every point above 100 means the pitcher's raw stuff is that much better than a league-average D1 pitcher
+- Stuff+ follows the FanGraphs design: it grades only the physical pitch — velocity, induced vertical break, horizontal break, spin rate, release height, release side and extension — plus each secondary pitch's velocity and movement difference from the pitcher's primary fastball
+- Where the pitch was thrown, the count and the result are never inputs
+- **100 = D1 average, 10 points = one standard deviation on a single pitch.** See "Stuff+, Location+ and Pitching+" below for how the models are built
 
 **Letter grade cutoffs (same thresholds as Outing Grade):**
 
@@ -14113,6 +14113,32 @@ Baseball's IP notation (e.g., "5.2") is not a decimal — it means 5 full inning
 **Where it appears in the app:** Each pitcher's individual outing page displays a Pitch Efficiency badge alongside the Outing Grade badge. The Season Grade Trends chart plots Pitch Efficiency score on the same 100-centered axis as Outing Grade and Stuff+ for game-by-game comparison.
 """)
 
+    with st.expander("4. Stuff+, Location+ and Pitching+ — how the pitch models work"):
+        st.markdown("""
+**Design:** All three models follow the FanGraphs Stuff+ / Location+ / Pitching+ framework, rebuilt for college baseball on 1.9 million 2026 Division I TrackMan pitches. Fordham pitchers are never in the training data.
+
+**What every model predicts — pitch run value:** Each pitch is credited with how much it changed the batter's expected runs. A ball moves the count toward the hitter, a strike toward the pitcher, and the plate appearance's final result ends it. Count values are learned from D1 plate appearances. Outs and baserunners are not used, because TrackMan's college base/out data is not reliable enough.
+
+| Model | Inputs | Never uses |
+|---|---|---|
+| **Stuff+** | Velocity, induced vertical break, horizontal break, spin, release height and side, extension, plus velocity and movement *differences from the pitcher's primary fastball* | Location, count, batter, result, approach angles |
+| **Location+** | Plate location (arm side vs glove side, height), balls, strikes, pitch type | Velocity, movement, spin, batter side |
+| **Pitching+** | Everything above plus batter handedness | Result |
+
+**Scale:** 100 = D1 average and higher is always better for the pitcher. On a single pitch, 10 points = one standard deviation (the FanGraphs scale). Averages over many pitches spread less: a season Stuff+ of 110 is about the top 5% of D1 pitchers. Location+ and Pitching+ averages cluster tightly around 100 (most pitchers 98–102), because a lot of location value evens out over many pitches.
+
+**Location+ is centered within each pitch type**, so a slider's Loc+ compares it with other sliders. Stuff+ is not, so sliders and sweepers average above 100 and changeups slightly below, as on FanGraphs.
+
+**Why no approach angles in Stuff+:** With release point and movement, vertical and horizontal approach angle let a model work out where the pitch crossed the plate, which would turn Stuff+ into a partial command grade. Release height × ride already captures "flat" fastballs.
+
+**How sure the grades are:**
+- Stuff+ stabilizes quickly: two halves of a pitcher's season agree at r = 0.92.
+- Location+ needs a few hundred pitches before it means much (halves agree at r = 0.51).
+- A pitcher's first-half Stuff+ forecasts his second-half run value better than his own first-half results do (tested on D1 pitchers the model never saw).
+
+**Model:** Stuff+ is an ensemble of five small neural networks (with a LightGBM check model). Location+ and Pitching+ are LightGBM models. Retrain each year as new D1 data arrives with `scripts/train_pitch_models_v2.py`.
+""")
+
     st.markdown("#### Outing Grade — D1 Normalization Anchors")
     st.caption("Each metric is converted to a 100-centered score before weighting. These are the D1 averages used as the 'par' value.")
     anchor_terms = pd.DataFrame([
@@ -14123,15 +14149,17 @@ Baseball's IP notation (e.g., "5.2") is not a decimal — it means 5 full inning
         {"Metric": "Whiff%",          "D1 Average": "22%",       "Direction": "Higher = better",           "Score formula": "100 + (Whiff% − 22.0) × 2.5 — 28% whiff → ~115"},
         {"Metric": "BB%",             "D1 Average": "12%",       "Direction": "Lower = better (inverted)", "Score formula": "100 + (12.0 − BB%) × 3.0 — 8% BB → ~112, 18% BB → ~82"},
         {"Metric": "FPS%",            "D1 Average": "58%",       "Direction": "Higher = better",           "Score formula": "100 + (FPS% − 58.0) × 2.0 — 65% FPS → ~114"},
-        {"Metric": "Stuff+",          "D1 Average": "100",       "Direction": "Higher = better",           "Score formula": "Used at face value — already 100-centered by the LightGBM model"},
-        {"Metric": "Loc+",            "D1 Average": "100",       "Direction": "Higher = better",           "Score formula": "Used at face value — already 100-centered by the LightGBM model"},
+        {"Metric": "Stuff+",          "D1 Average": "100",       "Direction": "Higher = better",           "Score formula": "Used at face value — already 100-centered by the Stuff+ model"},
+        {"Metric": "Loc+",            "D1 Average": "100",       "Direction": "Higher = better",           "Score formula": "Used at face value — already 100-centered by the Location+ model"},
     ])
     st.dataframe(anchor_terms, hide_index=True, use_container_width=True)
 
     st.markdown("### Pitching Metrics")
     pitching_terms = pd.DataFrame([
-        {"Stat": "Stuff+",    "What it means": "Pitch quality based on raw stuff — velocity, movement, spin, and release point.", "App logic": "LightGBM model trained on college TrackMan data. 100 = average D1 pitcher. Above 100 is better."},
-        {"Stat": "Loc+",      "What it means": "Command quality — how well the pitcher locates given the count and situation.", "App logic": "LightGBM model using plate location, count, and zone context. 100 = average. Above 100 is better."},
+        {"Stat": "Stuff+",    "What it means": "Pitch quality from the ball's physical traits alone — velocity, movement, spin, release point and extension, judged against the pitcher's own fastball.", "App logic": "FanGraphs-style model trained on 1.9M 2026 D1 TrackMan pitches to predict run value. Never sees location, count or result. 100 = D1 average, 10 points = 1 SD per pitch. Above 100 is better."},
+        {"Stat": "Loc+",      "What it means": "Location quality — how much a pitch's location helped, given the count and the pitch type.", "App logic": "FanGraphs-style Location+: plate location, count and pitch type only (no velocity, movement or batter side). Centered at 100 for each pitch type. 10 points = 1 SD per pitch. Above 100 is better."},
+        {"Stat": "Pitching+", "What it means": "Overall pitch grade — stuff, location, count and platoon together.", "App logic": "Its own model (not an average of Stuff+ and Loc+), trained on the same run-value target. 100 = D1 average, 10 points = 1 SD per pitch."},
+        {"Stat": "Stuff+ ±",  "What it means": "How sure the Stuff+ model is about a pitch.", "App logic": "Spread of the five neural networks in the Stuff+ ensemble, in Stuff+ points. Larger = the networks disagree, usually on unusual pitch shapes."},
         {"Stat": "FPS%",      "What it means": "First-pitch strike percentage — how often the pitcher gets ahead 0-1.", "App logic": "Pitches thrown with Balls=0, Strikes=0 that result in a strike (called, swinging, foul, or in-play) ÷ total first pitches. D1 avg ≈ 58%. Research shows 69% of all strikeouts and 70% of all walks start with the first pitch."},
         {"Stat": "P/IP",      "What it means": "Pitches per true inning — efficiency of getting outs.", "App logic": "Total pitches ÷ (total outs ÷ 3). Always computed from raw outs, never from baseball IP notation. D1 average varies; A grade ≤14.5, B grade ≤20.5."},
         {"Stat": "Avg EV allowed", "What it means": "Average exit velocity on true balls in play — contact quality allowed.", "App logic": "Only InPlay pitch calls with valid EV. D1 average ≈ 86 mph (historic high 2025). Lower is better for pitchers."},

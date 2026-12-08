@@ -5,7 +5,7 @@
   "val": 225691,
   "fordham": 6259
  },
- "minutes": 2.8,
+ "minutes": 8.8,
  "pitch_level": {
   "test": {
    "v1_stuff_plus": {
@@ -19,34 +19,34 @@
     "csw_auc": 0.6286
    },
    "stuff_mlp_plus": {
-    "corr_with_pitch_rv(-)": 0.1508,
-    "whiff_auc": 0.6297,
-    "csw_auc": 0.6685
+    "corr_with_pitch_rv(-)": 0.0414,
+    "whiff_auc": 0.5859,
+    "csw_auc": 0.5405
    },
    "stuff_lgb_plus": {
-    "corr_with_pitch_rv(-)": 0.1213,
-    "whiff_auc": 0.612,
-    "csw_auc": 0.623
+    "corr_with_pitch_rv(-)": 0.0381,
+    "whiff_auc": 0.5766,
+    "csw_auc": 0.5379
    },
    "stuff_hyb_plus": {
-    "corr_with_pitch_rv(-)": 0.1453,
-    "whiff_auc": 0.6306,
-    "csw_auc": 0.6598
+    "corr_with_pitch_rv(-)": 0.0409,
+    "whiff_auc": 0.5833,
+    "csw_auc": 0.5402
    },
    "stuff_plus": {
-    "corr_with_pitch_rv(-)": 0.1453,
-    "whiff_auc": 0.6306,
-    "csw_auc": 0.6598
+    "corr_with_pitch_rv(-)": 0.0414,
+    "whiff_auc": 0.5859,
+    "csw_auc": 0.5405
    },
    "loc_plus": {
-    "corr_with_pitch_rv(-)": 0.2188,
-    "whiff_auc": 0.6,
-    "csw_auc": 0.7103
+    "corr_with_pitch_rv(-)": 0.211,
+    "whiff_auc": 0.6005,
+    "csw_auc": 0.7077
    },
    "pitching_plus": {
-    "corr_with_pitch_rv(-)": 0.2199,
-    "whiff_auc": 0.6071,
-    "csw_auc": 0.7145
+    "corr_with_pitch_rv(-)": 0.2237,
+    "whiff_auc": 0.6167,
+    "csw_auc": 0.7188
    }
   },
   "fordham": {
@@ -61,34 +61,34 @@
     "csw_auc": 0.6185
    },
    "stuff_mlp_plus": {
-    "corr_with_pitch_rv(-)": 0.1476,
-    "whiff_auc": 0.6204,
-    "csw_auc": 0.6685
+    "corr_with_pitch_rv(-)": 0.0512,
+    "whiff_auc": 0.5871,
+    "csw_auc": 0.5428
    },
    "stuff_lgb_plus": {
-    "corr_with_pitch_rv(-)": 0.1185,
-    "whiff_auc": 0.6157,
-    "csw_auc": 0.6194
+    "corr_with_pitch_rv(-)": 0.0431,
+    "whiff_auc": 0.5836,
+    "csw_auc": 0.5364
    },
    "stuff_hyb_plus": {
-    "corr_with_pitch_rv(-)": 0.1421,
-    "whiff_auc": 0.63,
-    "csw_auc": 0.6587
+    "corr_with_pitch_rv(-)": 0.0485,
+    "whiff_auc": 0.5881,
+    "csw_auc": 0.5411
    },
    "stuff_plus": {
-    "corr_with_pitch_rv(-)": 0.1421,
-    "whiff_auc": 0.63,
-    "csw_auc": 0.6587
+    "corr_with_pitch_rv(-)": 0.0512,
+    "whiff_auc": 0.5871,
+    "csw_auc": 0.5428
    },
    "loc_plus": {
-    "corr_with_pitch_rv(-)": 0.2176,
-    "whiff_auc": 0.6191,
-    "csw_auc": 0.7214
+    "corr_with_pitch_rv(-)": 0.2093,
+    "whiff_auc": 0.619,
+    "csw_auc": 0.7235
    },
    "pitching_plus": {
-    "corr_with_pitch_rv(-)": 0.2183,
-    "whiff_auc": 0.6252,
-    "csw_auc": 0.7249
+    "corr_with_pitch_rv(-)": 0.222,
+    "whiff_auc": 0.6353,
+    "csw_auc": 0.7324
    }
   }
  },
@@ -109,40 +109,40 @@
      "half_to_half_reliability": 0.576
     },
     "stuff_mlp_plus": {
-     "predicts_future_rv": 0.145,
-     "predicts_future_whiff": 0.327,
-     "predicts_future_csw": 0.24,
-     "half_to_half_reliability": 0.708
+     "predicts_future_rv": 0.159,
+     "predicts_future_whiff": 0.352,
+     "predicts_future_csw": 0.287,
+     "half_to_half_reliability": 0.916
     },
     "stuff_lgb_plus": {
-     "predicts_future_rv": 0.136,
-     "predicts_future_whiff": 0.311,
-     "predicts_future_csw": 0.253,
-     "half_to_half_reliability": 0.792
+     "predicts_future_rv": 0.133,
+     "predicts_future_whiff": 0.327,
+     "predicts_future_csw": 0.286,
+     "half_to_half_reliability": 0.908
     },
     "stuff_hyb_plus": {
-     "predicts_future_rv": 0.145,
-     "predicts_future_whiff": 0.33,
-     "predicts_future_csw": 0.254,
-     "half_to_half_reliability": 0.76
+     "predicts_future_rv": 0.148,
+     "predicts_future_whiff": 0.344,
+     "predicts_future_csw": 0.29,
+     "half_to_half_reliability": 0.915
     },
     "stuff_plus": {
-     "predicts_future_rv": 0.145,
-     "predicts_future_whiff": 0.33,
-     "predicts_future_csw": 0.254,
-     "half_to_half_reliability": 0.76
+     "predicts_future_rv": 0.159,
+     "predicts_future_whiff": 0.352,
+     "predicts_future_csw": 0.287,
+     "half_to_half_reliability": 0.916
     },
     "loc_plus": {
-     "predicts_future_rv": 0.129,
-     "predicts_future_whiff": 0.147,
-     "predicts_future_csw": 0.117,
-     "half_to_half_reliability": 0.46
+     "predicts_future_rv": 0.114,
+     "predicts_future_whiff": 0.116,
+     "predicts_future_csw": 0.057,
+     "half_to_half_reliability": 0.435
     },
     "pitching_plus": {
-     "predicts_future_rv": 0.143,
-     "predicts_future_whiff": 0.196,
-     "predicts_future_csw": 0.154,
-     "half_to_half_reliability": 0.495
+     "predicts_future_rv": 0.176,
+     "predicts_future_whiff": 0.268,
+     "predicts_future_csw": 0.209,
+     "half_to_half_reliability": 0.589
     },
     "rv1": {
      "predicts_future_rv": 0.107,
@@ -166,40 +166,40 @@
      "half_to_half_reliability": 0.446
     },
     "stuff_mlp_plus": {
-     "predicts_future_rv": 0.182,
-     "predicts_future_whiff": 0.407,
-     "predicts_future_csw": 0.306,
-     "half_to_half_reliability": 0.753
+     "predicts_future_rv": 0.233,
+     "predicts_future_whiff": 0.391,
+     "predicts_future_csw": 0.319,
+     "half_to_half_reliability": 0.919
     },
     "stuff_lgb_plus": {
-     "predicts_future_rv": 0.215,
-     "predicts_future_whiff": 0.387,
-     "predicts_future_csw": 0.286,
-     "half_to_half_reliability": 0.824
+     "predicts_future_rv": 0.236,
+     "predicts_future_whiff": 0.382,
+     "predicts_future_csw": 0.302,
+     "half_to_half_reliability": 0.91
     },
     "stuff_hyb_plus": {
-     "predicts_future_rv": 0.203,
-     "predicts_future_whiff": 0.408,
-     "predicts_future_csw": 0.305,
-     "half_to_half_reliability": 0.801
+     "predicts_future_rv": 0.236,
+     "predicts_future_whiff": 0.39,
+     "predicts_future_csw": 0.313,
+     "half_to_half_reliability": 0.917
     },
     "stuff_plus": {
-     "predicts_future_rv": 0.203,
-     "predicts_future_whiff": 0.408,
-     "predicts_future_csw": 0.305,
-     "half_to_half_reliability": 0.801
+     "predicts_future_rv": 0.233,
+     "predicts_future_whiff": 0.391,
+     "predicts_future_csw": 0.319,
+     "half_to_half_reliability": 0.919
     },
     "loc_plus": {
-     "predicts_future_rv": 0.111,
-     "predicts_future_whiff": 0.213,
-     "predicts_future_csw": 0.116,
-     "half_to_half_reliability": 0.519
+     "predicts_future_rv": 0.104,
+     "predicts_future_whiff": 0.233,
+     "predicts_future_csw": 0.104,
+     "half_to_half_reliability": 0.514
     },
     "pitching_plus": {
-     "predicts_future_rv": 0.14,
-     "predicts_future_whiff": 0.272,
-     "predicts_future_csw": 0.165,
-     "half_to_half_reliability": 0.554
+     "predicts_future_rv": 0.213,
+     "predicts_future_whiff": 0.348,
+     "predicts_future_csw": 0.24,
+     "half_to_half_reliability": 0.66
     },
     "rv1": {
      "predicts_future_rv": 0.181,
@@ -225,40 +225,40 @@
      "half_to_half_reliability": 0.484
     },
     "stuff_mlp_plus": {
-     "predicts_future_rv": 0.12,
-     "predicts_future_whiff": 0.369,
-     "predicts_future_csw": 0.41,
-     "half_to_half_reliability": 0.791
+     "predicts_future_rv": 0.287,
+     "predicts_future_whiff": 0.447,
+     "predicts_future_csw": 0.336,
+     "half_to_half_reliability": 0.907
     },
     "stuff_lgb_plus": {
-     "predicts_future_rv": 0.24,
-     "predicts_future_whiff": 0.368,
-     "predicts_future_csw": 0.444,
-     "half_to_half_reliability": 0.812
+     "predicts_future_rv": 0.263,
+     "predicts_future_whiff": 0.419,
+     "predicts_future_csw": 0.314,
+     "half_to_half_reliability": 0.905
     },
     "stuff_hyb_plus": {
-     "predicts_future_rv": 0.178,
-     "predicts_future_whiff": 0.375,
-     "predicts_future_csw": 0.433,
-     "half_to_half_reliability": 0.818
+     "predicts_future_rv": 0.278,
+     "predicts_future_whiff": 0.438,
+     "predicts_future_csw": 0.329,
+     "half_to_half_reliability": 0.907
     },
     "stuff_plus": {
-     "predicts_future_rv": 0.178,
-     "predicts_future_whiff": 0.375,
-     "predicts_future_csw": 0.433,
-     "half_to_half_reliability": 0.818
+     "predicts_future_rv": 0.287,
+     "predicts_future_whiff": 0.447,
+     "predicts_future_csw": 0.336,
+     "half_to_half_reliability": 0.907
     },
     "loc_plus": {
      "predicts_future_rv": -0.061,
-     "predicts_future_whiff": 0.341,
-     "predicts_future_csw": 0.318,
-     "half_to_half_reliability": 0.529
+     "predicts_future_whiff": 0.232,
+     "predicts_future_csw": 0.244,
+     "half_to_half_reliability": 0.478
     },
     "pitching_plus": {
-     "predicts_future_rv": -0.016,
-     "predicts_future_whiff": 0.359,
-     "predicts_future_csw": 0.352,
-     "half_to_half_reliability": 0.601
+     "predicts_future_rv": 0.044,
+     "predicts_future_whiff": 0.384,
+     "predicts_future_csw": 0.331,
+     "half_to_half_reliability": 0.65
     },
     "rv1": {
      "predicts_future_rv": -0.017,
@@ -282,40 +282,40 @@
      "half_to_half_reliability": 0.44
     },
     "stuff_mlp_plus": {
-     "predicts_future_rv": 0.528,
-     "predicts_future_whiff": -0.312,
-     "predicts_future_csw": 0.11,
-     "half_to_half_reliability": 0.842
+     "predicts_future_rv": 0.494,
+     "predicts_future_whiff": -0.184,
+     "predicts_future_csw": 0.146,
+     "half_to_half_reliability": 0.917
     },
     "stuff_lgb_plus": {
-     "predicts_future_rv": 0.675,
-     "predicts_future_whiff": -0.361,
-     "predicts_future_csw": 0.261,
-     "half_to_half_reliability": 0.888
+     "predicts_future_rv": 0.502,
+     "predicts_future_whiff": -0.064,
+     "predicts_future_csw": 0.171,
+     "half_to_half_reliability": 0.918
     },
     "stuff_hyb_plus": {
-     "predicts_future_rv": 0.619,
-     "predicts_future_whiff": -0.346,
-     "predicts_future_csw": 0.193,
-     "half_to_half_reliability": 0.898
+     "predicts_future_rv": 0.5,
+     "predicts_future_whiff": -0.127,
+     "predicts_future_csw": 0.159,
+     "half_to_half_reliability": 0.916
     },
     "stuff_plus": {
-     "predicts_future_rv": 0.619,
-     "predicts_future_whiff": -0.346,
-     "predicts_future_csw": 0.193,
-     "half_to_half_reliability": 0.898
+     "predicts_future_rv": 0.494,
+     "predicts_future_whiff": -0.184,
+     "predicts_future_csw": 0.146,
+     "half_to_half_reliability": 0.917
     },
     "loc_plus": {
-     "predicts_future_rv": 0.38,
-     "predicts_future_whiff": -0.534,
-     "predicts_future_csw": -0.033,
-     "half_to_half_reliability": 0.747
+     "predicts_future_rv": 0.313,
+     "predicts_future_whiff": -0.4,
+     "predicts_future_csw": -0.153,
+     "half_to_half_reliability": 0.608
     },
     "pitching_plus": {
-     "predicts_future_rv": 0.44,
-     "predicts_future_whiff": -0.512,
-     "predicts_future_csw": 0.012,
-     "half_to_half_reliability": 0.792
+     "predicts_future_rv": 0.466,
+     "predicts_future_whiff": -0.365,
+     "predicts_future_csw": 0.09,
+     "half_to_half_reliability": 0.869
     },
     "rv1": {
      "predicts_future_rv": 0.368,
@@ -326,42 +326,41 @@
    }
   }
  },
- "stuff_model": "hyb",
+ "stuff_model": "mlp",
  "scales": {
   "stuff": {
-   "mean": 0.00010835472214132933,
-   "std": 0.024881078552188053,
-   "scale": 36.073711024929075
+   "mean": -0.0006270085601859735,
+   "std": 0.00792098685321278
   },
   "loc": {
-   "mean": 0.000143931044529973,
-   "std": 0.046182139686631304,
-   "scale": 74.26822841974455
+   "mean": 0.00020040222084087282,
+   "std": 0.044246424889330685,
+   "mean_by_ptype": {
+    "0": 0.0012662526470806543,
+    "1": 0.0005390620771727453,
+    "2": -0.002336886881317813,
+    "3": -0.0017677377060266424,
+    "4": -0.00852790243109823,
+    "5": -0.0002511562638077254,
+    "6": 0.0016675015925251488,
+    "7": -0.0010052269134696223
+   }
   },
   "pitching": {
-   "mean": -9.648297726822964e-05,
-   "std": 0.04736577353596056,
-   "scale": 69.89648296254202,
-   "coef": [
-    -0.00025727383328987317,
-    0.2193334814941352,
-    0.9520186421597264
-   ]
+   "mean": 0.00017607322994750194,
+   "std": 0.0459241542723992
   },
   "stuff_mlp": {
-   "mean": 8.63537248330176e-05,
-   "std": 0.030788315522793496,
-   "scale": 41.79585795275284
+   "mean": -0.0006270085601859735,
+   "std": 0.00792098685321278
   },
   "stuff_lgb": {
-   "mean": 0.00013035571944964102,
-   "std": 0.021310889018725243,
-   "scale": 31.60947153809376
+   "mean": 0.00013025458573340633,
+   "std": 0.007985782629348027
   },
   "stuff_hyb": {
-   "mean": 0.00010835472214132933,
-   "std": 0.024881078552188053,
-   "scale": 36.073711024929075
+   "mean": -0.00024837698722628365,
+   "std": 0.007736312739793518
   }
  }
 }

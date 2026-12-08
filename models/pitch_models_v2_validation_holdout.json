@@ -7,20 +7,20 @@
     "future_whiff": 0.348
    },
    "new_stuff": {
-    "future_rv": 0.213,
-    "future_whiff": 0.386
+    "future_rv": 0.222,
+    "future_whiff": 0.426
    },
    "old_loc": {
     "future_rv": -0.012,
     "future_whiff": -0.185
    },
    "new_loc": {
-    "future_rv": 0.075,
-    "future_whiff": 0.219
+    "future_rv": 0.082,
+    "future_whiff": 0.206
    },
    "new_pitching": {
-    "future_rv": 0.108,
-    "future_whiff": 0.27
+    "future_rv": 0.152,
+    "future_whiff": 0.313
    },
    "past_rv": {
     "future_rv": 0.082,
@@ -37,20 +37,20 @@
     "future_whiff": 0.388
    },
    "new_stuff": {
-    "future_rv": 0.193,
-    "future_whiff": 0.429
+    "future_rv": 0.199,
+    "future_whiff": 0.441
    },
    "old_loc": {
     "future_rv": -0.016,
     "future_whiff": -0.173
    },
    "new_loc": {
-    "future_rv": 0.066,
-    "future_whiff": 0.259
+    "future_rv": 0.065,
+    "future_whiff": 0.215
    },
    "new_pitching": {
-    "future_rv": 0.1,
-    "future_whiff": 0.323
+    "future_rv": 0.148,
+    "future_whiff": 0.382
    },
    "past_rv": {
     "future_rv": 0.117,
@@ -67,20 +67,20 @@
     "future_whiff": 0.39
    },
    "new_stuff": {
-    "future_rv": 0.19,
-    "future_whiff": 0.428
+    "future_rv": 0.178,
+    "future_whiff": 0.43
    },
    "old_loc": {
     "future_rv": 0.059,
     "future_whiff": -0.226
    },
    "new_loc": {
-    "future_rv": 0.059,
-    "future_whiff": 0.253
+    "future_rv": 0.066,
+    "future_whiff": 0.203
    },
    "new_pitching": {
-    "future_rv": 0.096,
-    "future_whiff": 0.323
+    "future_rv": 0.143,
+    "future_whiff": 0.387
    },
    "past_rv": {
     "future_rv": 0.161,
@@ -94,136 +94,136 @@
  },
  "sanity": {
   "fastball_stuff_by_velo": {
-   "(0, 84]": "84.7",
-   "(84, 87]": "93.1",
-   "(87, 90]": "98.1",
-   "(90, 93]": "103.9",
-   "(93, 120]": "112.0"
+   "(0, 84]": "88.4",
+   "(84, 87]": "94.2",
+   "(87, 90]": "98.6",
+   "(90, 93]": "103.0",
+   "(93, 120]": "108.4"
   },
   "fastball_stuff_by_ivb": {
-   "(-50.0, 12.0]": "93.3",
-   "(12.0, 15.0]": "92.0",
-   "(15.0, 18.0]": "97.5",
-   "(18.0, 21.0]": "105.3",
-   "(21.0, 50.0]": "116.0"
+   "(-50.0, 12.0]": "95.5",
+   "(12.0, 15.0]": "94.2",
+   "(15.0, 18.0]": "97.7",
+   "(18.0, 21.0]": "103.7",
+   "(21.0, 50.0]": "111.2"
   },
   "mean_by_pitch_type": {
    "CH": {
-    "stuff": 97.1,
-    "loc": 98.1,
+    "stuff": 98.2,
+    "loc": 100.1,
     "n": 26496
    },
    "CU": {
-    "stuff": 100.2,
-    "loc": 100.7,
+    "stuff": 100.1,
+    "loc": 100.0,
     "n": 17824
    },
    "FB": {
     "stuff": 99.5,
-    "loc": 99.2,
+    "loc": 100.1,
     "n": 109730
    },
    "FC": {
-    "stuff": 103.3,
-    "loc": 104.5,
+    "stuff": 102.6,
+    "loc": 100.1,
     "n": 13993
    },
    "SI": {
-    "stuff": 100.0,
-    "loc": 100.6,
+    "stuff": 100.4,
+    "loc": 100.1,
     "n": 19259
    },
    "SL": {
-    "stuff": 102.4,
-    "loc": 103.1,
+    "stuff": 102.0,
+    "loc": 100.0,
     "n": 48901
    },
    "SP": {
-    "stuff": 96.7,
-    "loc": 104.7,
+    "stuff": 99.9,
+    "loc": 99.9,
     "n": 1133
    },
    "SW": {
-    "stuff": 112.3,
-    "loc": 116.6,
+    "stuff": 109.5,
+    "loc": 100.3,
     "n": 2177
    }
   },
   "mean_by_hand": {
    "Left": {
-    "new_stuff": 98.4,
-    "new_loc": 100.2
+    "new_stuff": 98.7,
+    "new_loc": 100.0
    },
    "Right": {
-    "new_stuff": 101.0,
-    "new_loc": 100.8
+    "new_stuff": 100.9,
+    "new_loc": 100.1
    }
   },
   "loc_in_zone_by_count": {
    "0-0": {
-    "in": 138.1,
-    "out": 69.0
+    "in": 105.3,
+    "out": 95.7
    },
    "0-1": {
-    "in": 118.4,
-    "out": 81.1
+    "in": 102.8,
+    "out": 97.3
    },
    "0-2": {
-    "in": 85.0,
-    "out": 107.2
+    "in": 98.1,
+    "out": 101.1
    },
    "1-0": {
-    "in": 148.7,
-    "out": 59.7
+    "in": 106.6,
+    "out": 94.5
    },
    "1-1": {
-    "in": 134.3,
-    "out": 71.3
+    "in": 104.9,
+    "out": 95.8
    },
    "1-2": {
-    "in": 96.5,
-    "out": 103.4
+    "in": 99.5,
+    "out": 100.3
    },
    "2-0": {
-    "in": 169.5,
-    "out": 34.2
+    "in": 109.8,
+    "out": 91.0
    },
    "2-1": {
-    "in": 163.3,
-    "out": 42.9
+    "in": 109.0,
+    "out": 92.0
    },
    "2-2": {
-    "in": 129.2,
-    "out": 78.3
+    "in": 104.0,
+    "out": 97.0
    },
    "3-0": {
-    "in": 188.9,
-    "out": 8.9
+    "in": 112.7,
+    "out": 87.5
    },
    "3-1": {
-    "in": 203.8,
-    "out": -1.7
+    "in": 114.8,
+    "out": 85.7
    },
    "3-2": {
-    "in": 204.3,
-    "out": 8.9
+    "in": 114.4,
+    "out": 87.4
    }
   },
   "per_pitch_range": {
    "new_stuff": [
-    -12.9,
-    110.2,
-    154.5
+    77.6,
+    99.6,
+    125.4
    ],
    "new_loc": [
-    -167.6,
-    116.4,
-    230.9
+    68.7,
+    102.4,
+    117.8
    ],
    "new_pitching": [
-    -148.5,
-    117.1,
-    218.9
+    63.9,
+    102.2,
+    118.1
    ],
    "old_stuff": [
     -20.8,
@@ -239,6 +239,133 @@
   "missing_share": {
    "new_stuff": 0.0,
    "new_loc": 0.0
+  }
+ },
+ "separation": {
+  "old_stuff": {
+   "within_pitch_in_zone_minus_out": 53.4,
+   "within_pitch_share_explained_by_location": 0.705
+  },
+  "new_stuff": {
+   "within_pitch_in_zone_minus_out": -0.2,
+   "within_pitch_share_explained_by_location": 0.008
+  },
+  "old_loc": {
+   "share_explained_by_stuff": 0.015
+  },
+  "new_loc": {
+   "share_explained_by_stuff": 0.003
+  },
+  "pitcher_corr_stuff_vs_loc": {
+   "new": 0.088,
+   "old": 0.317
+  }
+ },
+ "scale": {
+  "new_stuff": {
+   "pitch_mean": 100.3,
+   "pitch_sd": 9.9,
+   "outing_15": {
+    "sd": 7.3,
+    "p5": 87.8,
+    "p95": 111.1
+   },
+   "pitch_type_100": {
+    "sd": 6.9,
+    "p5": 90.5,
+    "p95": 112.7
+   },
+   "pitcher_300": {
+    "sd": 5.5,
+    "p5": 92.4,
+    "p95": 109.7
+   }
+  },
+  "new_loc": {
+   "pitch_mean": 100.1,
+   "pitch_sd": 9.9,
+   "outing_15": {
+    "sd": 2.2,
+    "p5": 95.8,
+    "p95": 102.9
+   },
+   "pitch_type_100": {
+    "sd": 1.3,
+    "p5": 97.9,
+    "p95": 102.1
+   },
+   "pitcher_300": {
+    "sd": 0.9,
+    "p5": 98.8,
+    "p95": 101.7
+   }
+  },
+  "new_pitching": {
+   "pitch_mean": 100.1,
+   "pitch_sd": 9.9,
+   "outing_15": {
+    "sd": 2.5,
+    "p5": 95.1,
+    "p95": 103.4
+   },
+   "pitch_type_100": {
+    "sd": 1.7,
+    "p5": 97.4,
+    "p95": 103.3
+   },
+   "pitcher_300": {
+    "sd": 1.2,
+    "p5": 98.4,
+    "p95": 102.3
+   }
+  },
+  "old_stuff": {
+   "pitch_mean": 102.0,
+   "pitch_sd": 48.5,
+   "outing_15": {
+    "sd": 13.9,
+    "p5": 77.0,
+    "p95": 122.1
+   },
+   "pitch_type_100": {
+    "sd": 16.7,
+    "p5": 80.6,
+    "p95": 133.4
+   },
+   "pitcher_300": {
+    "sd": 8.0,
+    "p5": 90.9,
+    "p95": 116.8
+   }
+  },
+  "old_loc": {
+   "pitch_mean": 101.2,
+   "pitch_sd": 50.5,
+   "outing_15": {
+    "sd": 10.1,
+    "p5": 83.2,
+    "p95": 116.3
+   },
+   "pitch_type_100": {
+    "sd": 8.7,
+    "p5": 87.0,
+    "p95": 115.1
+   },
+   "pitcher_300": {
+    "sd": 4.2,
+    "p5": 95.5,
+    "p95": 108.8
+   }
+  },
+  "stuff_by_pitch_type": {
+   "CH": 98.2,
+   "CU": 100.1,
+   "FB": 99.5,
+   "FC": 102.6,
+   "SI": 100.4,
+   "SL": 102.0,
+   "SP": 99.9,
+   "SW": 109.5
   }
  }
 }
