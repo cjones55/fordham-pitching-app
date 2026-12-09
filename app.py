@@ -43,6 +43,11 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "utils"))
 
 from utils import depth_chart as dc
+from utils.release_view import (
+    build_pitchers_eye_release_figure,
+    build_extension_side_view_figure,
+    build_perceived_velo_figure,
+)
 from utils.shared import (
     load_models, basic_clean, add_flags,
     compute_stuffplus, compute_locationplus,
@@ -6284,17 +6289,8 @@ def build_fastball_perceived_velocity_figure(pitcher_df):
         df = df.sort_values(sort_cols)
     df["PitchIndex"] = np.arange(1, len(df) + 1)
 
-    style_fordham_axes(ax, "Fastball Perceived Velocity")
-    ax.scatter(df["PitchIndex"], df["Velo"], s=36, color="#244B7A", alpha=0.70, edgecolor="white", linewidth=0.5, label="Actual Velo")
-    ax.scatter(df["PitchIndex"], df["PerceivedVelo"], s=46, color=FORDHAM_MAROON, alpha=0.86, edgecolor="white", linewidth=0.7, label="Perceived Velo")
-    if len(df) >= 3:
-        ax.plot(df["PitchIndex"], df["PerceivedVelo"].rolling(5, min_periods=1).mean(), color=FORDHAM_GOLD, linewidth=2, label="PV rolling avg")
-    ax.axhline(df["PerceivedVelo"].mean(), color=FORDHAM_MAROON, linestyle=":", linewidth=1.8)
-    ax.set_xlabel("Fastball #")
-    ax.set_ylabel("MPH")
-    ax.legend(loc="best", fontsize=8)
-    fig.tight_layout()
-    return fig
+    plt.close(fig)
+    return build_perceived_velo_figure(df, gold=FORDHAM_GOLD)
 
 # -----------------------------
 # MAIN PAGE 6 FUNCTION
@@ -6451,8 +6447,18 @@ def pitcher_profile_page():
     # -----------------------------
     # RELEASE DRIFT
     # -----------------------------
-    st.subheader("Release Drift")
-    st.pyplot(build_release_figure(pitcher_df))
+    st.subheader("Release Point: Pitcher's-Eye View")
+    rel_view = st.radio(
+        "View from",
+        ["Behind the mound", "The batter's box"],
+        horizontal=True,
+        key="profile_release_view",
+    )
+    rel_fig = build_pitchers_eye_release_figure(
+        pitcher_df, pitcher, view="mound" if rel_view == "Behind the mound" else "hitter"
+    )
+    st.pyplot(rel_fig, use_container_width=True)
+    plt.close(rel_fig)
 
     st.markdown("---")
 
@@ -6468,7 +6474,9 @@ def pitcher_profile_page():
     # RELEASE EXTENSION
     # -----------------------------
     st.subheader("Release Extension")
-    st.pyplot(build_release_extension_figure(pitcher_df))
+    ext_fig = build_extension_side_view_figure(pitcher_df, pitcher)
+    st.pyplot(ext_fig, use_container_width=True)
+    plt.close(ext_fig)
 
     st.markdown("---")
 
@@ -12115,40 +12123,10 @@ def sequencing_page(all_pitches_df: pd.DataFrame):
 
     st.dataframe(style_scouting_dataframe(rel, context="pitching"), use_container_width=True)
 
-    # Release point scatter (visual consistency check)
-    _rel_raw = pdf[["pitch_abbr", "RelS", "RelH"]].copy()
-    _rel_raw["RelS"] = pd.to_numeric(_rel_raw["RelS"], errors="coerce")
-    _rel_raw["RelH"] = pd.to_numeric(_rel_raw["RelH"], errors="coerce")
-    _rel_raw = _rel_raw.dropna(subset=["RelS", "RelH"])
-    if not _rel_raw.empty:
-        fig_rel, ax_rel = plt.subplots(figsize=(6.5, 5.5))
-        fig_rel.patch.set_facecolor("#100D0C")
-        ax_rel.set_facecolor("#181412")
-        _rx_pad = max(0.4, float(_rel_raw["RelS"].std()) * 3 + 0.3)
-        _ry_pad = max(0.4, float(_rel_raw["RelH"].std()) * 3 + 0.3)
-        _rx_c   = float(_rel_raw["RelS"].mean())
-        _ry_c   = float(_rel_raw["RelH"].mean())
-        for _pt2, _sg in _rel_raw.groupby("pitch_abbr", sort=False):
-            _col2 = _DEV_PC.get(_pt2, "#CDBFAF")
-            ax_rel.scatter(_sg["RelS"], _sg["RelH"], s=28, alpha=0.45, color=_col2, edgecolor="none", label=_pt2, zorder=3)
-        for _pt2, _sg in _rel_raw.groupby("pitch_abbr", sort=False):
-            _col2 = _DEV_PC.get(_pt2, "#CDBFAF")
-            ax_rel.scatter(_sg["RelS"].mean(), _sg["RelH"].mean(), s=260, color=_col2, edgecolor="#FFF7E8", linewidth=1.4, zorder=5)
-            ax_rel.text(_sg["RelS"].mean(), _sg["RelH"].mean(), _pt2, color="#FFFFFF", fontsize=10, fontweight="bold", ha="center", va="center", zorder=6)
-        ax_rel.set_xlim(_rx_c - _rx_pad, _rx_c + _rx_pad)
-        ax_rel.set_ylim(_ry_c - _ry_pad, _ry_c + _ry_pad)
-        ax_rel.grid(True, color="#C7A45D", alpha=0.10, linewidth=0.7)
-        ax_rel.set_title("Release Point by Pitch Type", color="#FFF7E8", fontsize=15, fontweight="bold", pad=10)
-        ax_rel.set_xlabel("Horizontal Release Side (ft.)", color="#CDBFAF", fontsize=10, fontweight="bold")
-        ax_rel.set_ylabel("Release Height (ft.)", color="#CDBFAF", fontsize=10, fontweight="bold")
-        ax_rel.tick_params(colors="#CDBFAF", labelsize=9)
-        for sp in ax_rel.spines.values():
-            sp.set_color("#4E4036"); sp.set_linewidth(0.8)
-        _rel_handles = [plt.Line2D([0],[0], marker="o", color="w", markerfacecolor=_DEV_PC.get(p,"#CDBFAF"), markersize=9, label=p) for p in _rel_raw["pitch_abbr"].unique()]
-        ax_rel.legend(handles=_rel_handles, loc="best", facecolor="#211C1A", edgecolor="#C7A45D", labelcolor="#FFF7E8", fontsize=9)
-        fig_rel.tight_layout()
-        st.pyplot(fig_rel, use_container_width=True)
-        plt.close(fig_rel)
+    # Release point, drawn from behind the mound
+    fig_rel = build_pitchers_eye_release_figure(pdf, pitcher)
+    st.pyplot(fig_rel, use_container_width=True)
+    plt.close(fig_rel)
 
     # SECTION 5 - PITCH-TO-PITCH SEQUENCING
     st.markdown("### Pitch-to-Pitch Sequencing")
@@ -12864,6 +12842,12 @@ def practice_review_page(page_title="Bullpen Review", allowed_session_types=None
             st.dataframe(rel, use_container_width=True)
         else:
             st.info("Release data unavailable for these files.")
+
+    if pitcher != "All Pitchers" and {"RelS", "RelH"}.issubset(pdf.columns):
+        st.markdown("### Release Point: Pitcher's-Eye View")
+        fig_rel = build_pitchers_eye_release_figure(pdf, pitcher, subtitle=page_title)
+        st.pyplot(fig_rel, use_container_width=True)
+        plt.close(fig_rel)
 
     st.subheader("Pitch-Level Review")
     raw_cols = [
