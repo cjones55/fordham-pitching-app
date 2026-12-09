@@ -2138,9 +2138,15 @@ def season_switcher():
 # ------------------------------------------------------------
 # LOAD RAW CSVs (ignore season summary CSV)
 # ------------------------------------------------------------
-@st.cache_resource(show_spinner=False)
 def _load_models_cached():
-    """Load ML models once per process — shared across all sessions and pages."""
+    """Load ML models once per process — reloaded whenever a model file changes."""
+    sig = tuple((f.name, f.stat().st_size, int(f.stat().st_mtime))
+                for f in sorted((ROOT / "models").glob("*")) if f.is_file())
+    return _load_models_for(sig)
+
+
+@st.cache_resource(show_spinner=False)
+def _load_models_for(models_sig: tuple):
     return load_models()
 
 
