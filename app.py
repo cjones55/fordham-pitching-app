@@ -2144,6 +2144,26 @@ def _load_models_cached():
     return load_models()
 
 
+# Model scoring errors seen in this process (shown in the sidebar). A failure in
+# Stuff+/Loc+/Pitching+ must never drop the pitch data itself.
+PITCH_MODEL_ERRORS: dict = {}
+
+
+def _apply_pitch_models(df, stuff_model, stuff_league, loc_model, loc_league):
+    try:
+        df = compute_stuffplus(df, stuff_model, stuff_league)
+    except Exception as e:
+        PITCH_MODEL_ERRORS["Stuff+"] = f"{type(e).__name__}: {e}"[:300]
+    try:
+        df = compute_locationplus(df, loc_model, loc_league)
+    except Exception as e:
+        PITCH_MODEL_ERRORS["Loc+/Pitching+"] = f"{type(e).__name__}: {e}"[:300]
+    for c in ("Stuff+", "Loc+", "Pitching+"):
+        if c not in df.columns:
+            df[c] = np.nan
+    return df
+
+
 @st.cache_resource
 def _load_xba_model():
     """Load xBA/xSLG/xwOBA model once per process."""
@@ -2223,6 +2243,12 @@ def _data_files_signature() -> tuple:
     new TrackMan sessions) busts the cache instead of serving stale data.
     """
     sig = []
+    # Model files are part of the key too, so a model update never reuses an old cached result.
+    for mf in sorted((ROOT / "models").glob("*")):
+        try:
+            sig.append(("models", mf.name, mf.stat().st_size))
+        except OSError:
+            continue
     for folder in (ROOT / "data", PRACTICE_DATA_DIR):
         if not folder.exists():
             continue
@@ -2277,8 +2303,7 @@ def _prepare_game_data_cached(files_sig: tuple = ()):
             df = basic_clean(df)
             df = add_flags(df)
             df = add_perceived_velocity(df)
-            df = compute_stuffplus(df, stuff_model, stuff_league)
-            df = compute_locationplus(df, loc_model, loc_league)
+            df = _apply_pitch_models(df, stuff_model, stuff_league, loc_model, loc_league)
             processed.append(df)
         except Exception:
             continue
@@ -2387,8 +2412,7 @@ def _prepare_intersquad_game_data_cached(files_sig: tuple = ()):
             df = basic_clean(raw)
             df = add_flags(df)
             df = add_perceived_velocity(df)
-            df = compute_stuffplus(df, stuff_model, stuff_league)
-            df = compute_locationplus(df, loc_model, loc_league)
+            df = _apply_pitch_models(df, stuff_model, stuff_league, loc_model, loc_league)
         except Exception:
             continue
 
@@ -3003,8 +3027,7 @@ def prepare_practice_data(selected_files=None):
             df = basic_clean(raw)
             df = add_flags(df)
             df = add_perceived_velocity(df)
-            df = compute_stuffplus(df, stuff_model, stuff_league)
-            df = compute_locationplus(df, loc_model, loc_league)
+            df = _apply_pitch_models(df, stuff_model, stuff_league, loc_model, loc_league)
             df["PracticeFile"] = path.name
             df["PracticeSession"] = _practice_file_label(path)
             df["SessionType"] = _practice_session_type_from_name(path)
@@ -3255,8 +3278,7 @@ def prepare_scouting_data(team=None, source_sig=None):
         df = add_perceived_velocity(df)
         try:
             sm, sl, lm, ll = _load_models_cached()
-            df = compute_stuffplus(df, sm, sl)
-            df = compute_locationplus(df, lm, ll)
+            df = _apply_pitch_models(df, sm, sl, lm, ll)
         except Exception:
             pass
         return df
@@ -3291,8 +3313,7 @@ def prepare_scouting_data(team=None, source_sig=None):
             df = _coerce_scouting_numeric(df)
             df = add_flags(df)
             df = add_perceived_velocity(df)
-            df = compute_stuffplus(df, stuff_model, stuff_league)
-            df = compute_locationplus(df, loc_model, loc_league)
+            df = _apply_pitch_models(df, stuff_model, stuff_league, loc_model, loc_league)
             processed.append(df)
         except Exception:
             continue
@@ -15680,6 +15701,9 @@ def main():
     st.markdown("</div>", unsafe_allow_html=True)
 
     st.markdown(f'<div class="app-section-label">{section}</div>', unsafe_allow_html=True)
+    if PITCH_MODEL_ERRORS:
+        st.warning("Pitch model scoring hit an error, so some Stuff+/Loc+/Pitching+ values are blank. "
+                   "Data is still loaded. Details: " + " | ".join(f"{k}: {v}" for k, v in PITCH_MODEL_ERRORS.items()))
 
     if page == "Game Review":
         game_review_page(all_pitches_df)
