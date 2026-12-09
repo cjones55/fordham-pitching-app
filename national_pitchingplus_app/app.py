@@ -29,7 +29,9 @@ SCOUTING_PARQUET_1 = PROJECT_ROOT / "scouting_data_1.parquet"
 SCOUTING_PARQUET_2 = PROJECT_ROOT / "scouting_data_2.parquet"
 LOGO_DIR          = APP_ROOT / "team_logos"
 MODELS_DIR        = PROJECT_ROOT / "models"
-PITCH_CLEAN_VERSION = "2026-05-08-unknown-pitch-inference-v2"
+PITCH_CLEAN_VERSION = "2026-12-08-pitch-models-v2"
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 # Strike zone: matches the TrackMan zone (19" wide, 1.5-3.5 ft tall).
 # Every zone%, chase, called-strike and zone drawing reads these.
@@ -1004,6 +1006,16 @@ st.set_page_config(page_title="College Baseball Plus", page_icon="CB", layout="w
 # ── Cached model loader — loads directly from repo models/ folder ─────────────
 @st.cache_resource(show_spinner=False)
 def _get_models():
+    """v2 (FanGraphs-design Stuff+/Loc+/Pitching+) when present; v1 otherwise or with PITCH_MODELS_VERSION=1."""
+    if os.environ.get("PITCH_MODELS_VERSION", "") != "1":
+        try:
+            from utils.pitch_models import load_v2
+            loaded = load_v2(MODELS_DIR)
+            if loaded is not None:
+                stuff, loc, meta = loaded
+                return stuff, meta, loc, meta
+        except Exception:
+            pass
     try:
         sm = joblib.load(MODELS_DIR / "stuff_lgbm_model.pkl")
         sl = joblib.load(MODELS_DIR / "stuff_lgbm_league.pkl")
@@ -1264,8 +1276,11 @@ _HITTER_PCTS: dict[str, tuple] = {
 _D1_PITCHER_PCTS_CBB = {
     # 5-point breakpoints (p10,p25,p50,p75,p90) from 7,399 D1 pitchers ≥50 pitches
     # Last field: True = higher is better for pitcher, False = lower is better
-    "Stuff+":     ( 75.0,  87.0, 100.0, 113.0, 125.0, True),
-    "Loc+":       ( 75.0,  87.0, 100.0, 113.0, 125.0, True),
+    # Stuff+/Loc+/Pitching+: v2 models, 7,176 D1 pitchers ≥50 pitches
+    # (models/pitch_models_v2_benchmarks.json)
+    "Stuff+":     ( 88.3,  93.7,  98.4, 102.5, 106.4, True),
+    "Loc+":       ( 97.5,  98.7,  99.8, 100.6, 101.2, True),
+    "Pitching+":  ( 96.8,  98.2,  99.5, 100.6, 101.5, True),
     "Velo":       ( 86.2,  88.0,  89.7,  91.5,  93.2, True),
     "CSW%":       ( 23.5,  25.7,  28.0,  30.7,  32.9, True),
     "Zone%":      ( 38.6,  41.4,  44.5,  47.2,  49.6, True),
@@ -2396,7 +2411,29 @@ def clean_pitch_data(df: pd.DataFrame) -> pd.DataFrame:
 
     # Step 2: run LightGBM Stuff+ and Loc+ models directly from repo models/
     sm, sl, lm, ll = _get_models()
-    if sm is not None:
+    if sm is not None and isinstance(sl, dict) and sl.get("version") == 2:
+        try:
+            rename = {"RelSpeed":"Velo","InducedVertBreak":"IVB","HorzBreak":"HB",
+                      "SpinRate":"Spin","RelHeight":"RelH","RelSide":"RelS",
+                      "Extension":"Ext","VertApprAngle":"VAA","HorzApprAngle":"HAA"}
+            out = out.rename(columns={k:v for k,v in rename.items()
+                                      if k in out.columns and v not in out.columns})
+            for col in ["Velo","IVB","HB","Spin","RelH","RelS","Ext","PlateLocSide","PlateLocHeight"]:
+                if col in out.columns:
+                    out[col] = pd.to_numeric(out[col], errors="coerce")
+            out["Balls"] = _numeric_series(out, "Balls", 0).fillna(0).astype(int)
+            out["Strikes"] = _numeric_series(out, "Strikes", 0).fillna(0).astype(int)
+            from utils.pitch_models import compute_stuff_v2, compute_loc_v2
+            abbr = out["Pitch"].astype(str) if "Pitch" in out.columns else pd.Series("", index=out.index)
+            work = out.assign(pitch_abbr=abbr.replace({"CB": "CU", "KC": "CU", "FF": "FB", "FA": "FB",
+                                                       "FT": "SI", "FS": "SP"}))
+            work = compute_stuff_v2(work, sm, sl)
+            work = compute_loc_v2(work, lm, ll)
+            for c in ("Stuff+", "Loc+", "Pitching+"):
+                out[c] = work[c].values if c in work.columns else np.nan
+        except Exception:
+            pass
+    elif sm is not None:
         try:
             rename = {"RelSpeed":"Velo","InducedVertBreak":"IVB","HorzBreak":"HB",
                       "SpinRate":"Spin","RelHeight":"RelH","RelSide":"RelS",
@@ -2484,6 +2521,7 @@ def pitcher_stats(df: pd.DataFrame) -> dict:
         "RelExt": df["Ext"].mean()  if "Ext"  in df.columns else np.nan,
         "Stuff+": df["Stuff+"].mean() if "Stuff+" in df.columns else np.nan,
         "Loc+":   df["Loc+"].mean()   if "Loc+"   in df.columns else np.nan,
+        "Pitching+": df["Pitching+"].mean() if "Pitching+" in df.columns else np.nan,
         "Whiff%": whiffs/swings*100   if swings   else np.nan,
         "Zone%":  df.get("in_zone",pd.Series(False,index=df.index)).mean()*100,
         "CSW%":   df.get("is_csw", pd.Series(False,index=df.index)).mean()*100,
@@ -2503,6 +2541,8 @@ def arsenal_table(df: pd.DataFrame) -> pd.DataFrame:
         agg["Stuff+"] = df.groupby("Pitch")["Stuff+"].mean().reindex(agg["Pitch"]).values
     if "Loc+" in df.columns:
         agg["Loc+"]   = df.groupby("Pitch")["Loc+"].mean().reindex(agg["Pitch"]).values
+    if "Pitching+" in df.columns:
+        agg["Pitching+"] = df.groupby("Pitch")["Pitching+"].mean().reindex(agg["Pitch"]).values
     if "is_whiff" in df.columns and "is_swing" in df.columns:
         w = df.groupby("Pitch").apply(
             lambda g: g["is_whiff"].sum()/g["is_swing"].sum()*100
@@ -2727,7 +2767,7 @@ def build_summary_png(df: pd.DataFrame, pitcher: str, team_code: str,
     hdr.text(0.018, 0.18, subtitle, color=accent, fontsize=11.5, fontweight="bold",
              transform=hdr.transAxes, va="center")
 
-    stat_keys = ["Pitches","IP","K","BB","FB Velo","FB PercVelo","RelH","RelExt","MaxVelo","Stuff+","Loc+","K%","Whiff%","Zone%","CSW%"]
+    stat_keys = ["Pitches","IP","K","BB","FB Velo","FB PercVelo","RelH","RelExt","MaxVelo","Stuff+","Loc+","Pitching+","K%","Whiff%","Zone%","CSW%"]
     n_s = len(stat_keys)
     x_start = 0.300
     x_end = 0.610 if has_logo else 0.665
@@ -2798,7 +2838,7 @@ def build_summary_png(df: pd.DataFrame, pitcher: str, team_code: str,
     ax_tbl.axis("off")
     if not arsen.empty:
         cols_show = ["Pitch","N","Usage%","Velo","IVB","HB","Spin"]
-        for x in ["Stuff+","Loc+","Whiff%","Zone%","CSW%","Avg EV","BA","xBA","HH%","Barrel%"]:
+        for x in ["Stuff+","Loc+","Pitching+","Whiff%","Zone%","CSW%","Avg EV","BA","xBA","HH%","Barrel%"]:
             if x in arsen.columns:
                 cols_show.append(x)
         view = arsen[cols_show].copy()
@@ -2864,8 +2904,8 @@ def build_stat_card_png(df: pd.DataFrame, pitcher: str, team_code: str) -> bytes
             va="center", zorder=3)
 
     # 18 stat tiles in 3 rows of 6 — sized to stay clear of the header logo.
-    stat_keys = ["Pitches","Games","IP","K","BB","K%","BB%","BAA",
-                 "SLG","Velo","MaxVelo","RelH","RelExt","Stuff+","Loc+","Whiff%","Zone%","CSW%"]
+    stat_keys = ["Pitches","Games","IP","K","K%","BB%","BAA",
+                 "SLG","Velo","MaxVelo","RelH","RelExt","Stuff+","Loc+","Pitching+","Whiff%","Zone%","CSW%"]
     tw, th = 0.130, 0.112
     for i, key in enumerate(stat_keys):
         ci, ri = i % 6, i // 6
@@ -2961,12 +3001,15 @@ def build_leaderboard(folder: str, team_codes: tuple, source_sig: tuple, min_pit
     return pd.DataFrame(rows).reset_index(drop=True)
 
 
-def _color_plus(val):
-    """Background color for Stuff+/Loc+ cells."""
+def _color_plus(val, metric="Stuff+"):
+    """Background color for Stuff+/Loc+/Pitching+ cells. Loc+ and Pitching+ pitcher
+    averages cluster near 100 (as on FanGraphs), so they use a tighter scale."""
     try:
         v = float(val)
     except (TypeError, ValueError):
         return ""
+    if metric in ("Loc+", "Pitching+"):
+        v = 100 + (v - 100) * 4.0
     if v >= 115:   return "background:#14532d;color:#fff"
     if v >= 105:   return "background:#166534;color:#fff"
     if v >= 95:    return "background:#854d0e;color:#fff"
@@ -2975,7 +3018,7 @@ def _color_plus(val):
 
 
 def leaderboard_page(folder: str, all_known: pd.DataFrame, source_sig: tuple):
-    st.caption("Ranked by Stuff+ or Loc+ across any scope — full D1, conference, or single team.")
+    st.caption("Ranked by Stuff+, Loc+ or Pitching+ across any scope — full D1, conference, or single team.")
 
     d1 = all_known[all_known["Division"] == "D1"]
 
@@ -2998,7 +3041,7 @@ def leaderboard_page(folder: str, all_known: pd.DataFrame, source_sig: tuple):
             sel_team = None
     with sc4:
         min_p  = st.number_input("Min pitches", min_value=5, max_value=200, value=25, step=5)
-        sort_by = st.selectbox("Sort by", ["Stuff+","Loc+","Whiff%","CSW%","K%","xBA","xwOBA","FB Velo","Velo"])
+        sort_by = st.selectbox("Sort by", ["Stuff+","Loc+","Pitching+","Whiff%","CSW%","K%","xBA","xwOBA","FB Velo","Velo"])
 
     # Build team code pool
     if scope == "All D1":
@@ -3033,7 +3076,7 @@ def leaderboard_page(folder: str, all_known: pd.DataFrame, source_sig: tuple):
     show_cols = ["#","Pitcher","Team"]
     if scope in ("All D1","Conference"):
         show_cols.append("Conference")
-    for c in ["Pitches","Games","Stuff+","Loc+","FB Velo","FB PercVelo",
+    for c in ["Pitches","Games","Stuff+","Loc+","Pitching+","FB Velo","FB PercVelo",
               "MaxVelo","K%","Whiff%","Zone%","CSW%","BAA","xBA","xSLG","xwOBA"]:
         if c in lb.columns:
             show_cols.append(c)
@@ -3049,10 +3092,10 @@ def leaderboard_page(folder: str, all_known: pd.DataFrame, source_sig: tuple):
     # Style Stuff+ and Loc+ columns
     def style_lb(row):
         styles = [""] * len(row)
-        for col_name in ("Stuff+","Loc+"):
+        for col_name in ("Stuff+","Loc+","Pitching+"):
             if col_name in view.columns:
                 idx_c = list(view.columns).index(col_name)
-                styles[idx_c] = _color_plus(row[col_name])
+                styles[idx_c] = _color_plus(row[col_name], col_name)
         return styles
 
     st.dataframe(
@@ -3823,6 +3866,7 @@ def build_pitcher_pct_card_cbb(df: pd.DataFrame, pitcher: str, team_code: str) -
     stats = {
         "Stuff+":     _s("Stuff+"),
         "Loc+":       _s("Loc+"),
+        "Pitching+":  _s("Pitching+"),
         "Velo":       float(fb_velo.mean()) if fb_velo.notna().any() else None,
         "CSW%":       float(csw.mean()*100) if n_tot else None,
         "Zone%":      float(zone.mean()*100) if n_tot else None,
@@ -3841,8 +3885,9 @@ def build_pitcher_pct_card_cbb(df: pd.DataFrame, pitcher: str, team_code: str) -
     }
 
     ROWS = [
-        ("Stuff+",     "Stuff+",      "{:.0f}"),
-        ("Loc+",       "Loc+",        "{:.0f}"),
+        ("Stuff+",     "Stuff+",      "{:.1f}"),
+        ("Loc+",       "Loc+",        "{:.1f}"),
+        ("Pitching+",  "Pitching+",   "{:.1f}"),
         ("Velo",       "FB Velo",     "{:.1f} mph"),
         ("Whiff%P",    "Whiff%",      "{:.1f}%"),
         ("CSW%",       "CSW%",        "{:.1f}%"),
@@ -4738,16 +4783,24 @@ def _outing_grade_cbb(stuff, loc, fps=float("nan"), csw=float("nan"),
     if ok(bb_pct):  components.append((100+(12.0-bb_pct)*3.0,   0.10))
     if ok(fps):     components.append((100+(fps  -58.0)*2.0,    0.10))
     # Models
-    if ok(stuff):   components.append((stuff,                   0.08))
-    if ok(loc):     components.append((loc,                     0.07))
+    # Stretched to a 10-pt outing SD (D1 outing SD: Stuff+ 7.3, Loc+ 2.2), same as the Fordham app
+    if ok(stuff):   components.append((100+(stuff-100)*10.0/7.3, 0.08))
+    if ok(loc):     components.append((100+(loc  -100)*10.0/2.2, 0.07))
     if not components: return "—", "#6B7A93"
     tw = sum(w for _, w in components)
     return _grade_from_score(sum(v*w for v,w in components) / tw)
 
 
 def _pure_stuff_grade_cbb(stuff: float) -> tuple:
+    """Cutoffs from the D1 distribution of outing Stuff+ (A+ ~top 2%, A ~top 5%, A- ~top 10%)."""
     if isinstance(stuff, float) and np.isnan(stuff): return "—", "#6B7A93"
-    return _grade_from_score(stuff)
+    for cut, letter, color in [(115, "A+", "#16a34a"), (112, "A", "#22c55e"), (109, "A-", "#4ade80"),
+                               (106, "B+", "#86efac"), (103, "B", "#bef264"), (99, "B-", "#fde047"),
+                               (96, "C+", "#fb923c"), (92, "C", "#f97316"), (88, "C-", "#ef4444"),
+                               (84, "D", "#dc2626")]:
+        if stuff >= cut:
+            return letter, color
+    return "F", "#991b1b"
 
 
 def _pitch_eff_grade_cbb(df: pd.DataFrame) -> tuple:
@@ -5517,7 +5570,7 @@ def main():
     # ── Key metrics ───────────────────────────────────────────────────────────
     card = pitcher_stats(df)
     stat_keys = ["Pitches","Games","FB Velo","FB PercVelo","MaxVelo",
-                 "RelH","RelExt","Stuff+","Loc+","K%","Whiff%","Zone%","CSW%"]
+                 "RelH","RelExt","Stuff+","Loc+","Pitching+","K%","Whiff%","Zone%","CSW%"]
     mcols = st.columns(len(stat_keys))
     for col, key in zip(mcols, stat_keys):
         col.metric(key, fmt(card.get(key), key))
@@ -5526,8 +5579,9 @@ def main():
     if has_models:
         st.markdown("""
         <div class="metric-explainer">
-        <b>Stuff+</b> — pitch quality from velocity, movement &amp; spin. 100 = average D1 pitcher. Higher is better. &nbsp;|&nbsp;
-        <b>Loc+</b> — command quality based on competitive locations by count. 100 = average. Higher is better. &nbsp;|&nbsp;
+        <b>Stuff+</b> — pitch quality from velocity, movement, spin, release and fastball separation. 100 = D1 average, 10 points = 1 SD per pitch. &nbsp;|&nbsp;
+        <b>Loc+</b> — location quality for the count and pitch type, not stuff. Pitcher averages sit near 100 (102 is very good). &nbsp;|&nbsp;
+        <b>Pitching+</b> — stuff, location, count and batter hand together. Pitcher averages sit near 100. &nbsp;|&nbsp;
         <b>FB PercVelo</b> — fastball perceived velocity adjusted for extension and pitch shape.
         </div>""", unsafe_allow_html=True)
 
@@ -5626,7 +5680,7 @@ def main():
         arsen = arsenal_table(df)
         if not arsen.empty:
             show_cols = [c for c in ["Pitch","N","Usage%","Velo","IVB","HB","Spin",
-                                     "Stuff+","Loc+","Whiff%","Zone%","CSW%",
+                                     "Stuff+","Loc+","Pitching+","Whiff%","Zone%","CSW%",
                                      "Avg EV","BA","xBA","xSLG","xwOBA","HH%","Barrel%",
                                      "RelH","RelS","Ext"] if c in arsen.columns]
             view_df = arsen[show_cols].copy()
@@ -5640,8 +5694,9 @@ def main():
 ### Pitch Models
 | Metric | What it measures |
 |---|---|
-| **Stuff+** | Raw pitch quality — velocity, movement, spin, and release point. 100 = D1 average. Trained on college TrackMan data. |
-| **Loc+** | Command quality — how well the pitcher locates given the count and pitch type. 100 = D1 average. |
+| **Stuff+** | Pitch quality from the pitch itself — velocity, movement, spin, release and separation from the pitcher's fastball. Built like FanGraphs Stuff+ and trained on 2.5M D1 pitches to predict run value. 100 = D1 average, 10 points = 1 SD on a single pitch. |
+| **Loc+** | Location quality — how much the pitch's location helped, given the count and pitch type. No velocity or movement. Centered at 100 for each pitch type. Pitcher averages sit close to 100, so 102 is very good and 98 is poor. |
+| **Pitching+** | Overall pitch grade — stuff, location, count and batter handedness in one model. Same scale; pitcher averages also sit close to 100. |
 | **FB Velo** | Average fastball velocity (4-seam / 2-seam). |
 | **FB PercVelo** | Perceived fastball velocity adjusted for extension and pitch shape — what the hitter actually experiences. |
 | **Max Velo** | Single hardest pitch thrown in the sample. |

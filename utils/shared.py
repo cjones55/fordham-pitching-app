@@ -240,4 +240,5 @@ def compute_locationplus(df: pd.DataFrame, loc_model, loc_league) -> pd.DataFram
 
     df["loc_pred"] = loc_model.predict(loc_X)
     df["Loc+"] = 100 + 50 * ((df["loc_pred"] - mu) / sigma)
+    df["Pitching+"] = np.nan  # v1 has no Pitching+ model
     return df

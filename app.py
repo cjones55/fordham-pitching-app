@@ -2718,7 +2718,7 @@ def _practice_pitcher_tracking_leaderboard(df: pd.DataFrame, min_pitches=1) -> p
         return pd.DataFrame()
 
     work = df.copy()
-    for col in ["Velo", "PerceivedVelo", "IVB", "HB", "Spin", "Ext", "RelH", "Stuff+", "Loc+", "PlateLocSide", "PlateLocHeight"]:
+    for col in ["Velo", "PerceivedVelo", "IVB", "HB", "Spin", "Ext", "RelH", "Stuff+", "Loc+", "Pitching+", "PlateLocSide", "PlateLocHeight"]:
         if col in work.columns:
             work[col] = pd.to_numeric(work[col], errors="coerce")
     if "in_zone" not in work.columns and {"PlateLocSide", "PlateLocHeight"}.issubset(work.columns):
@@ -2736,6 +2736,8 @@ def _practice_pitcher_tracking_leaderboard(df: pd.DataFrame, min_pitches=1) -> p
         agg_map["Stuff+"] = ("Stuff+", "mean")
     if "Loc+" in work.columns:
         agg_map["Loc+"] = ("Loc+", "mean")
+    if "Pitching+" in work.columns:
+        agg_map["Pitching+"] = ("Pitching+", "mean")
     if "in_zone" in work.columns:
         agg_map["Zone%"] = ("in_zone", lambda x: x.mean() * 100)
 
@@ -3743,6 +3745,13 @@ def _norm(val: float, avg: float, scale: float) -> float:
     return 100.0 + (val - avg) * scale
 
 
+# Stuff+/Loc+ are 10 points = 1 SD on a single pitch. Averaged over an outing (15+ pitches)
+# the D1 SD is 7.3 for Stuff+ and 2.2 for Loc+ (models/pitch_models_v2_validation_holdout.json),
+# so both are stretched to a 10-point outing SD before entering the Outing Grade.
+_STUFF_OUTING_STRETCH = 10.0 / 7.3
+_LOC_OUTING_STRETCH = 10.0 / 2.2
+
+
 def outing_grade(stuff: float, loc: float,
                  fps: float    = float("nan"),
                  csw: float    = float("nan"),
@@ -3768,8 +3777,10 @@ def outing_grade(stuff: float, loc: float,
       FPS%     10%  D1 avg ≈ 58%,      2.0 pts per %
 
     PITCH MODELS (15%):
-      Stuff+    8%  (already 100-centered)
-      Loc+      7%  (already 100-centered)
+      Stuff+    8%  stretched to a 10-pt outing SD: 100 + (Stuff+ - 100) x 1.37
+      Loc+      7%  stretched to a 10-pt outing SD: 100 + (Loc+ - 100) x 4.5
+      (D1 outings of 15+ pitches: Stuff+ SD 7.3, Loc+ SD 2.2. Without the stretch
+       Loc+ barely moves the grade.)
 
     Missing metrics are dropped and remaining weights are rescaled.
     This design is run-independent — a pitcher who allows hard-hit balls
@@ -3795,8 +3806,8 @@ def outing_grade(stuff: float, loc: float,
     if _ok(fps):     components.append((_norm(fps,   58.0, 2.0),        0.10))
 
     # Pitch models
-    if _ok(stuff):   components.append((stuff,                          0.08))
-    if _ok(loc):     components.append((loc,                            0.07))
+    if _ok(stuff):   components.append((100 + (stuff - 100) * _STUFF_OUTING_STRETCH, 0.08))
+    if _ok(loc):     components.append((100 + (loc - 100) * _LOC_OUTING_STRETCH,     0.07))
 
     if not components:
         return "—", "#6B7A93", "No data", None
@@ -3945,16 +3956,18 @@ def pure_stuff_grade(stuff: float) -> tuple:
     """A-F grade based solely on Stuff+ — isolates raw pitch quality."""
     if isinstance(stuff, float) and np.isnan(stuff):
         return "—", "#6B7A93", "No data"
-    if   stuff >= 118: return "A+", "#16a34a", "Elite Stuff"
-    elif stuff >= 113: return "A",  "#22c55e", "Excellent"
-    elif stuff >= 108: return "A-", "#4ade80", "Very Good"
-    elif stuff >= 105: return "B+", "#86efac", "Good"
-    elif stuff >= 102: return "B",  "#bef264", "Above Average"
+    # Cutoffs follow the D1 distribution of outing Stuff+ (15+ pitches; p10 91,
+    # p25 96, p50 100, p75 104.5, p90 109): A+ is about the top 2%, A top 5%, A- top 10%.
+    if   stuff >= 115: return "A+", "#16a34a", "Elite Stuff"
+    elif stuff >= 112: return "A",  "#22c55e", "Excellent"
+    elif stuff >= 109: return "A-", "#4ade80", "Very Good"
+    elif stuff >= 106: return "B+", "#86efac", "Good"
+    elif stuff >= 103: return "B",  "#bef264", "Above Average"
     elif stuff >= 99:  return "B-", "#fde047", "Average"
     elif stuff >= 96:  return "C+", "#fb923c", "Below Average"
     elif stuff >= 92:  return "C",  "#f97316", "Struggling"
-    elif stuff >= 87:  return "C-", "#ef4444", "Poor"
-    elif stuff >= 80:  return "D",  "#dc2626", "Very Poor"
+    elif stuff >= 88:  return "C-", "#ef4444", "Poor"
+    elif stuff >= 84:  return "D",  "#dc2626", "Very Poor"
     else:              return "F",  "#991b1b", "Rough"
 
 
@@ -4071,6 +4084,7 @@ def compute_outing_metrics(g_pdf: pd.DataFrame) -> dict:
         "whiff": whiffs / swings * 100 if swings else float("nan"),
         "stuff": g_pdf["Stuff+"].mean() if "Stuff+" in g_pdf.columns else float("nan"),
         "loc": g_pdf["Loc+"].mean() if "Loc+" in g_pdf.columns else float("nan"),
+        "pitching": g_pdf["Pitching+"].mean() if "Pitching+" in g_pdf.columns else float("nan"),
         "fps": compute_fps(g_pdf),
         "bb": kbb.eq("Walk").sum() / pa_ends.sum() * 100 if pa_ends.sum() else float("nan"),
         "avg_ev": avg_ev,
@@ -4177,6 +4191,9 @@ def build_postgame_figure(pdf, pitcher, game_date, opponent, trackman_lines=None
     whiff_pct = round(whiffs / swings * 100, 1) if swings else 0.0
     stuff_avg = round(pdf["Stuff+"].mean(), 1) if "Stuff+" in pdf.columns and len(pdf) else np.nan
     loc_avg = round(pdf["Loc+"].mean(), 1) if "Loc+" in pdf.columns and len(pdf) else np.nan
+    pitching_avg = round(pdf["Pitching+"].mean(), 1) if "Pitching+" in pdf.columns and len(pdf) else np.nan
+    if "Pitching+" not in pdf.columns:
+        pdf["Pitching+"] = np.nan
 
     LHH_pdf = pdf[pdf["is_LHH"]]
     RHH_pdf = pdf[pdf["is_RHH"]]
@@ -4198,6 +4215,7 @@ def build_postgame_figure(pdf, pitcher, game_date, opponent, trackman_lines=None
         RelH=("RelH","mean"),
         Stuff_plus=("Stuff+","mean"),
         Loc_plus=("Loc+","mean"),
+        Pitching_plus=("Pitching+","mean"),
         CSW=("is_csw","sum"),
         Whiffs=("is_whiff","sum"),
         Swings=("is_swing","sum"),
@@ -4205,7 +4223,8 @@ def build_postgame_figure(pdf, pitcher, game_date, opponent, trackman_lines=None
         InZone=("in_zone","sum")
     ).reset_index()
 
-    agg = agg.rename(columns={"pitch_abbr": "Pitch", "Stuff_plus": "Stuff+", "Loc_plus": "Loc+"})
+    agg = agg.rename(columns={"pitch_abbr": "Pitch", "Stuff_plus": "Stuff+", "Loc_plus": "Loc+",
+                              "Pitching_plus": "Pitching+"})
 
     total_N = agg["N"].sum()
     agg["Usage%"] = (agg["N"] / total_N * 100).round(1)
@@ -4317,8 +4336,9 @@ def build_postgame_figure(pdf, pitcher, game_date, opponent, trackman_lines=None
         ("Zone%", zone_pct),
         ("Stuff+", stuff_avg),
         ("Loc+", loc_avg),
+        ("Pitching+", pitching_avg),
     ]
-    start_x, card_w, gap = 0.155, 0.068, 0.009
+    start_x, card_w, gap = 0.155, 0.062, 0.008
     y0, h = 0.842, 0.055
     for i, (label, value) in enumerate(card_items):
         x = start_x + i * (card_w + gap)
@@ -4459,7 +4479,7 @@ def build_postgame_figure(pdf, pitcher, game_date, opponent, trackman_lines=None
         agg = agg.merge(_ba_pt, on="Pitch", how="left")
 
     _table_cols = ["Pitch","N","Usage%","Velo","PerceivedVelo","IVB","HB",
-                   "Spin","Stuff+","Loc+","CSW%","Whiff%","Strike%","Zone%"]
+                   "Spin","Stuff+","Loc+","Pitching+","CSW%","Whiff%","Strike%","Zone%"]
     for _c in ["Avg EV","BA","xBA","HH%","Barrel%"]:
         if _c in agg.columns:
             _table_cols.append(_c)
@@ -4593,7 +4613,7 @@ def postgame_page():
     fps_p, bb_p = m["fps"], m["bb"]
     avg_ev_p, hh_p, barrel_p = m["avg_ev"], m["hh"], m["barrel"]
     strike_p = m["strike"]
-    mc       = st.columns(13)
+    mc       = st.columns(14)
     mc[0].metric("Pitches",  f"{total:,}")
     mc[1].metric("Opponent", team_display_name(g_opp))
     mc[2].metric("Strike%",  f"{strike_p:.1f}%" if not pd.isna(strike_p) else "—")
@@ -4606,7 +4626,8 @@ def postgame_page():
     mc[9].metric("Barrel%",  f"{barrel_p:.1f}%" if not pd.isna(barrel_p) else "—")
     mc[10].metric("Stuff+",  f"{stuff_m:.1f}"   if not pd.isna(stuff_m)  else "—")
     mc[11].metric("Loc+",    f"{loc_m:.1f}"     if not pd.isna(loc_m)    else "—")
-    mc[12].metric("Home",    team_tag_label(meta["home_team"]))
+    mc[12].metric("Pitching+", f"{m['pitching']:.1f}" if not pd.isna(m["pitching"]) else "—")
+    mc[13].metric("Home",    team_tag_label(meta["home_team"]))
 
     _render_outing_grade(stuff_m, loc_m, fps_p, csw_p, whiff_p, bb_p, avg_ev_p, hh_p, barrel_p)
     _render_stuff_grade(stuff_m, loc_m)
@@ -4655,6 +4676,7 @@ def season_page():
     whiff_p  = whiffs / swings * 100 if swings else float("nan")
     stuff_m  = pdf["Stuff+"].mean()  if "Stuff+" in pdf.columns else float("nan")
     loc_m    = pdf["Loc+"].mean()    if "Loc+"   in pdf.columns else float("nan")
+    pit_m    = pdf["Pitching+"].mean() if "Pitching+" in pdf.columns else float("nan")
     velo_m   = pdf["Velo"].mean()    if "Velo"   in pdf.columns else float("nan")
 
     fps_m                  = compute_fps(pdf)
@@ -4663,7 +4685,7 @@ def season_page():
         ["Single","Double","Triple","HomeRun","Out","Error","FieldersChoice","Sacrifice"])
     bb_m                   = kbb_s.eq("Walk").sum() / pa_s.sum() * 100 if pa_s.sum() else float("nan")
     avg_ev_m, hh_m, brl_m = compute_contact_quality(pdf)
-    mc = st.columns(13)
+    mc = st.columns(14)
     mc[0].metric("Pitches",  f"{total:,}")
     mc[1].metric("Games",    f"{int(games)}" if not pd.isna(games) else "—")
     mc[2].metric("Avg Velo", f"{velo_m:.1f}" if not pd.isna(velo_m) else "—")
@@ -4677,6 +4699,7 @@ def season_page():
     mc[10].metric("Barrel%", f"{brl_m:.1f}%"    if not pd.isna(brl_m)    else "—")
     mc[11].metric("Stuff+",  f"{stuff_m:.1f}"   if not pd.isna(stuff_m)  else "—")
     mc[12].metric("Loc+",    f"{loc_m:.1f}"     if not pd.isna(loc_m)    else "—")
+    mc[13].metric("Pitching+", f"{pit_m:.1f}"   if not pd.isna(pit_m)    else "—")
 
     _render_outing_grade(stuff_m, loc_m, fps_m, csw_p, whiff_p, bb_m, avg_ev_m, hh_m, brl_m)
     _render_stuff_grade(stuff_m, loc_m)
@@ -4704,8 +4727,12 @@ def season_page():
 # ─────────────────────────────────────────────────────────────────────────────
 _D1_PITCHER_PCTS = {
     # 5-point breakpoints (p10,p25,p50,p75,p90) from 7,399 D1 pitchers ≥50 pitches, 2026
-    "Stuff+":     ( 75.0,  87.0, 100.0, 113.0, 125.0, True),
-    "Loc+":       ( 75.0,  87.0, 100.0, 113.0, 125.0, True),
+    # Stuff+/Loc+/Pitching+: v2 models, 7,176 D1 pitchers ≥50 pitches
+    # (models/pitch_models_v2_benchmarks.json). Loc+ and Pitching+ pitcher averages
+    # cluster tightly around 100, as on FanGraphs.
+    "Stuff+":     ( 88.3,  93.7,  98.4, 102.5, 106.4, True),
+    "Loc+":       ( 97.5,  98.7,  99.8, 100.6, 101.2, True),
+    "Pitching+":  ( 96.8,  98.2,  99.5, 100.6, 101.5, True),
     "Velo":       ( 86.2,  88.0,  89.7,  91.5,  93.2, True),
     "CSW%":       ( 23.5,  25.7,  28.0,  30.7,  32.9, True),
     "Zone%":      ( 38.6,  41.4,  44.5,  47.2,  49.6, True),
@@ -4804,7 +4831,7 @@ def _compute_pitcher_pct_stats(pdf: pd.DataFrame) -> dict:
     if pdf.empty:
         return {}
     out = {}
-    for col in ("Stuff+", "Loc+"):
+    for col in ("Stuff+", "Loc+", "Pitching+"):
         if col in pdf.columns:
             v = pd.to_numeric(pdf[col], errors="coerce").mean()
             out[col] = float(v) if not pd.isna(v) else None
@@ -4886,8 +4913,9 @@ def build_percentile_card_png(pdf: pd.DataFrame, pitcher: str) -> bytes:  # noqa
     """Savant-style horizontal percentile bar card — fixed coordinate system."""
     stats = _compute_pitcher_pct_stats(pdf)
     ROWS = [
-        ("Stuff+",     "Stuff+",        "{:.0f}"),
-        ("Loc+",       "Loc+",          "{:.0f}"),
+        ("Stuff+",     "Stuff+",        "{:.1f}"),
+        ("Loc+",       "Loc+",          "{:.1f}"),
+        ("Pitching+",  "Pitching+",     "{:.1f}"),
         ("Velo",       "FB Velo",       "{:.1f} mph"),
         ("Strike%",    "Strike%",       "{:.1f}%"),
         ("Whiff%",     "Whiff%",        "{:.1f}%"),
@@ -5038,8 +5066,9 @@ def percentile_card_page():
 
     # ── Two rows of 6 coloured pills ─────────────────────────────────────────
     ALL_PILLS = [
-        ("Stuff+", "Stuff+",   "{:.0f}"),
-        ("Loc+",   "Loc+",     "{:.0f}"),
+        ("Stuff+", "Stuff+",   "{:.1f}"),
+        ("Loc+",   "Loc+",     "{:.1f}"),
+        ("Pitching+", "Pitching+", "{:.1f}"),
         ("Velo",   "FB Velo",  "{:.1f}"),
         ("Strike%","Strike%",  "{:.1f}%"),
         ("Whiff%", "Whiff%",   "{:.1f}%"),
@@ -5051,8 +5080,8 @@ def percentile_card_page():
         ("GB%",    "GB%",      "{:.1f}%"),
         ("Avg EV", "Avg EV","{:.1f}"),
     ]
-    for row_slice in (ALL_PILLS[:6], ALL_PILLS[6:]):
-        cols = st.columns(6)
+    for row_slice in (ALL_PILLS[:7], ALL_PILLS[7:]):
+        cols = st.columns(7)
         for col, (key, label, fmt_s) in zip(cols, row_slice):
             val = stats.get(key)
             pct = _pitcher_pct_rank(key, val)
@@ -5457,6 +5486,8 @@ def pitcher_plus_leaderboard(df: pd.DataFrame, metric_col: str, min_pitches=25) 
         agg_map["Stuff+"] = ("Stuff+", "mean")
     if "Loc+" in base.columns:
         agg_map["Loc+"] = ("Loc+", "mean")
+    if "Pitching+" in base.columns:
+        agg_map["Pitching+"] = ("Pitching+", "mean")
     if "Velo" in base.columns:
         agg_map["Velo"] = ("Velo", "mean")
     if "is_strike" in base.columns:
@@ -5495,7 +5526,14 @@ _PLUS_MID = np.array([118, 110, 104])   # ~100
 _PLUS_GOOD = np.array([200, 38, 38])    # above average
 
 
-def _plus_scale_rgb(value, spread=15.0):
+# Pitcher averages of Loc+ and Pitching+ cluster much tighter around 100 than Stuff+
+# (as on FanGraphs), so each metric gets its own color spread.
+_PLUS_SPREAD = {"Stuff+": 12.0, "Loc+": 3.0, "Pitching+": 3.0}
+
+
+def _plus_scale_rgb(value, spread=15.0, metric=None):
+    if metric is not None:
+        spread = _PLUS_SPREAD.get(metric, spread)
     val = pd.to_numeric(pd.Series([value]), errors="coerce").iloc[0]
     if pd.isna(val):
         return None
@@ -5510,7 +5548,7 @@ def _hex(rgb):
 
 def plus_leaderboard_figure(leaderboard: pd.DataFrame, metric_col: str, title: str, top_n=15, subtitle=""):
     bg, panel, ink, muted, line = "#100D0C", "#1A1614", "#FFF7E8", "#A89A8B", "#3A302A"
-    other_col = "Loc+" if metric_col == "Stuff+" else "Stuff+"
+    other_col = {"Stuff+": "Loc+", "Loc+": "Stuff+", "Pitching+": "Stuff+"}.get(metric_col, "Stuff+")
     grade_col = "Stuff Grade" if metric_col == "Stuff+" else "Outing Grade"
 
     view = leaderboard.head(top_n).copy() if not leaderboard.empty else leaderboard
@@ -5549,17 +5587,23 @@ def plus_leaderboard_figure(leaderboard: pd.DataFrame, metric_col: str, title: s
         ax.set_xticks([])
 
     scores = pd.to_numeric(view[metric_col], errors="coerce")
-    span = max(16.0, float((scores - 100).abs().max()) + 6.0)
-    span = float(np.ceil(span / 5.0) * 5.0)
+    if metric_col == "Stuff+":
+        span = max(16.0, float((scores - 100).abs().max()) + 6.0)
+        span = float(np.ceil(span / 5.0) * 5.0)
+        step = 10 if span > 25 else 5
+    else:
+        span = max(4.0, float((scores - 100).abs().max()) + 1.0)
+        span = float(np.ceil(span))
+        step = 1 if span <= 6 else 2
     bar_ax.set_xlim(100 - span, 100 + span)
-    ticks = [t for t in range(int(100 - span), int(100 + span) + 1, 10 if span > 25 else 5)]
+    ticks = [t for t in range(int(100 - span), int(100 + span) + 1, step)]
     bar_ax.set_xticks(ticks)
     bar_ax.tick_params(axis="x", colors=muted, labelsize=9, length=0, pad=6)
     for t in ticks:
         bar_ax.axvline(t, color=line, lw=0.7, zorder=1)
     bar_ax.axvline(100, color="#E8DCCB", lw=1.4, zorder=3)
 
-    colors = [_hex(_plus_scale_rgb(s) or (118, 110, 104)) for s in scores]
+    colors = [_hex(_plus_scale_rgb(s, metric=metric_col) or (118, 110, 104)) for s in scores]
     bar_ax.barh(y, scores - 100, left=100, color=colors, height=0.62, zorder=2)
 
     # Column headers
@@ -5597,7 +5641,7 @@ def plus_leaderboard_figure(leaderboard: pd.DataFrame, metric_col: str, title: s
                          color="#111111" if grade in _GRADE_DARK_TEXT else "#FFFFFF",
                          bbox=dict(boxstyle="round,pad=0.28,rounding_size=0.5", fc=gcolor, ec="none"))
         other = row.get(other_col, np.nan)
-        orgb = _plus_scale_rgb(other)
+        orgb = _plus_scale_rgb(other, metric=other_col)
         info_ax.text(0.38, yy, "—" if pd.isna(other) else f"{other:.1f}", ha="center", va="center",
                      fontsize=10.5, fontweight="bold", color=_hex(orgb) if orgb else muted)
         info_ax.text(0.62, yy, str(row.get("Primary Pitch", "-")), ha="center", va="center", fontsize=10, color=muted)
@@ -5616,8 +5660,8 @@ def _style_plus_leaderboard(df: pd.DataFrame):
         return f"background-color: rgb({r},{g},{b}); color: {txt}; font-weight: 700;"
 
     def style_col(col):
-        if col.name in ("Stuff+", "Loc+"):
-            return [cell(rgb) if (rgb := _plus_scale_rgb(v)) else "" for v in col]
+        if col.name in ("Stuff+", "Loc+", "Pitching+"):
+            return [cell(rgb) if (rgb := _plus_scale_rgb(v, metric=col.name)) else "" for v in col]
         if col.name in ("Stuff Grade", "Outing Grade"):
             out = []
             for v in col:
@@ -5639,8 +5683,15 @@ def _style_plus_leaderboard(df: pd.DataFrame):
 
 def _plus_leaderboard_page(metric_col: str, title: str, key: str):
     st.title(title)
-    st.caption(f"{metric_col} is scaled so 100 = D1 average. Above 100 is better than average, "
-               "and every 10 points is roughly one standard deviation.")
+    note = {
+        "Stuff+": "Stuff+ grades the pitch itself (velo, movement, spin, release, fastball separation), not where it went.",
+        "Loc+": "Loc+ grades only where the pitch was thrown for the count and pitch type, not its stuff. "
+                "Pitcher averages sit close to 100, so 102 is very good and 98 is poor.",
+        "Pitching+": "Pitching+ grades stuff, location and count together, including the batter's handedness. "
+                     "Pitcher averages sit close to 100, so 102 is very good and 98 is poor.",
+    }.get(metric_col, "")
+    st.caption(f"{metric_col} is scaled so 100 = D1 average and above 100 is better. "
+               f"Every 10 points is one standard deviation on a single pitch. {note}")
 
     df = prepare_data()
     df = filter_fordham_only(df)
@@ -5690,10 +5741,13 @@ def _plus_leaderboard_page(metric_col: str, title: str, key: str):
         return
 
     if metric_col == "Stuff+":
-        cols = ["Rank", "Pitcher", "Stuff+", "Stuff Grade", "Loc+", "Outing Grade", "Pitches",
+        cols = ["Rank", "Pitcher", "Stuff+", "Stuff Grade", "Loc+", "Pitching+", "Outing Grade", "Pitches",
                 "Primary Pitch", "Velo", "CSW%", "Strike%"]
+    elif metric_col == "Pitching+":
+        cols = ["Rank", "Pitcher", "Pitching+", "Stuff+", "Loc+", "Outing Grade", "Stuff Grade", "Pitches",
+                "Primary Pitch", "Velo", "Strike%", "CSW%"]
     else:
-        cols = ["Rank", "Pitcher", "Loc+", "Stuff+", "Outing Grade", "Stuff Grade", "Pitches",
+        cols = ["Rank", "Pitcher", "Loc+", "Stuff+", "Pitching+", "Outing Grade", "Stuff Grade", "Pitches",
                 "Primary Pitch", "Strike%", "Zone%", "CSW%"]
     table = _table_columns(agg, cols)
     st.markdown(f"##### All qualified pitchers ({len(table)})")
@@ -5724,6 +5778,10 @@ def stuff_leaderboard_page():
 # ------------------------------------------------------------
 def location_leaderboard_page():
     _plus_leaderboard_page("Loc+", "Location+ Leaderboard", "loc")
+
+
+def pitching_leaderboard_page():
+    _plus_leaderboard_page("Pitching+", "Pitching+ Leaderboard", "pitching")
 
 # ------------------------------------------------------------
 # PAGE 4b - PITCH EFFICIENCY LEADERBOARD
@@ -5782,7 +5840,7 @@ def pitch_type_plus_leaderboard(df: pd.DataFrame, min_pitches=10) -> pd.DataFram
         return pd.DataFrame()
 
     base = df.copy()
-    for col in ["Stuff+", "Loc+", "Velo", "IVB", "HB", "in_zone", "is_swing", "is_whiff", "is_strike"]:
+    for col in ["Stuff+", "Loc+", "Pitching+", "Velo", "IVB", "HB", "in_zone", "is_swing", "is_whiff", "is_strike"]:
         if col not in base.columns:
             base[col] = np.nan
     if "BatterSide" in base.columns:
@@ -5796,6 +5854,7 @@ def pitch_type_plus_leaderboard(df: pd.DataFrame, min_pitches=10) -> pd.DataFram
     agg = base.groupby(["Pitcher", "pitch_abbr"]).agg(
         Stuff_plus=("Stuff+", "mean"),
         Loc_plus=("Loc+", "mean"),
+        Pitching_plus=("Pitching+", "mean"),
         Pitches=("pitch_abbr", "count"),
         Velo=("Velo", "mean"),
         IVB=("IVB", "mean"),
@@ -5814,14 +5873,17 @@ def pitch_type_plus_leaderboard(df: pd.DataFrame, min_pitches=10) -> pd.DataFram
         if split_df.empty:
             continue
         split = split_df.groupby(["Pitcher", "pitch_abbr"]).agg(
-            **{f"Stuff+ {label}": ("Stuff+", "mean"), f"Loc+ {label}": ("Loc+", "mean"), f"N {label}": ("pitch_abbr", "count")}
+            **{f"Stuff+ {label}": ("Stuff+", "mean"), f"Loc+ {label}": ("Loc+", "mean"),
+               f"Pitching+ {label}": ("Pitching+", "mean"), f"N {label}": ("pitch_abbr", "count")}
         ).reset_index()
         split_parts.append(split)
     for split in split_parts:
         agg = agg.merge(split, on=["Pitcher", "pitch_abbr"], how="left")
 
-    agg = agg.rename(columns={"pitch_abbr": "Pitch", "Stuff_plus": "Stuff+", "Loc_plus": "Loc+"})
-    for col in ["Stuff+ LHH", "Stuff+ RHH", "Loc+ LHH", "Loc+ RHH", "N LHH", "N RHH"]:
+    agg = agg.rename(columns={"pitch_abbr": "Pitch", "Stuff_plus": "Stuff+", "Loc_plus": "Loc+",
+                              "Pitching_plus": "Pitching+"})
+    for col in ["Stuff+ LHH", "Stuff+ RHH", "Loc+ LHH", "Loc+ RHH", "Pitching+ LHH", "Pitching+ RHH",
+                "N LHH", "N RHH"]:
         if col not in agg.columns:
             agg[col] = np.nan
     agg = agg[pd.to_numeric(agg["Pitches"], errors="coerce").fillna(0) >= min_pitches].copy()
@@ -5894,7 +5956,7 @@ def pitchtype_grids_page():
 
     c1, c2 = st.columns([0.9, 0.8])
     with c1:
-        metric_col = st.radio("Metric", ["Stuff+", "Loc+"], horizontal=True, key="pt_metric")
+        metric_col = st.radio("Metric", ["Stuff+", "Loc+", "Pitching+"], horizontal=True, key="pt_metric")
     with c2:
         min_pitches = st.slider("Minimum pitches per type", 5, 75, 10, 5, key="pt_min")
 
@@ -5922,7 +5984,7 @@ def pitchtype_grids_page():
 
     detail_cols = [
         "Pitch", "Pitcher", "Pitches", "Stuff+", "Stuff+ LHH", "Stuff+ RHH",
-        "Loc+", "Loc+ LHH", "Loc+ RHH", "Velo", "IVB", "HB", "Strike%", "Zone%", "Whiff%"
+        "Loc+", "Loc+ LHH", "Loc+ RHH", "Pitching+", "Pitching+ LHH", "Pitching+ RHH", "Velo", "IVB", "HB", "Strike%", "Zone%", "Whiff%"
     ]
     detail = _table_columns(board[board["Pitch"].astype(str).isin(selected_pitch_types)], detail_cols)
     detail = detail.sort_values(["Pitch", metric_col], ascending=[True, False])
@@ -6346,14 +6408,14 @@ def pitcher_profile_page():
 
     trend_df = (
         pitcher_df.groupby("GameDate")
-        .agg({"Stuff+": "mean", "Loc+": "mean", "is_strike": "mean"})
+        .agg({c: "mean" for c in ["Stuff+", "Loc+", "Pitching+", "is_strike"] if c in pitcher_df.columns})
         .reset_index()
     )
 
     trend_df["Strike%"] = 100 * trend_df["is_strike"]
 
     st.line_chart(
-        trend_df.set_index("GameDate")[["Stuff+", "Loc+", "Strike%"]],
+        trend_df.set_index("GameDate")[[c for c in ["Stuff+", "Loc+", "Pitching+", "Strike%"] if c in trend_df.columns]],
         height=300
     )
 
@@ -8949,7 +9011,7 @@ def _fmt_pdf_value(value, col=None):
         if col_name.endswith("%") or col_name in {
             "Velo", "PerVelo", "PerceivedVelo", "IVB", "HB", "Spin", "Ext", "RelExt",
             "RelH", "RelHt", "AvgEV", "MaxEV", "AvgLA", "Avg EV", "Max EV", "EV90",
-            "Stuff+", "Loc+", "Bat+", "Bat+"
+            "Stuff+", "Loc+", "Pitching+", "Bat+"
         }:
             return f"{val:.1f}"
         if abs(val) < 1:
@@ -8963,7 +9025,7 @@ def _fmt_pdf_value(value, col=None):
 GOOD_HIGH_COLS = {
     "BA", "OBP", "SLG", "OPS", "wOBA", "Bat+", "AvgEV", "MaxEV", "AvgLA",
     "HardHit%", "HH%", "Barrel%", "SweetSpot%", "BABIP", "HR", "xHB",
-    "Stuff+", "Loc+", "Strike%", "Zone%", "CSW%", "Whiff%", "K%", "BB%",
+    "Stuff+", "Loc+", "Pitching+", "Strike%", "Zone%", "CSW%", "Whiff%", "K%", "BB%",
     "Swing%", "Usage%", "Velo", "PerVelo", "PerceivedVelo", "IVB", "Ext"
 }
 GOOD_LOW_COLS = {
@@ -8980,7 +9042,7 @@ _BATTING_RESULT_COLS = {
 
 def _metric_direction(col, context=None):
     name = str(col)
-    if name.startswith("Stuff+") or name.startswith("Loc+"):
+    if name.startswith("Stuff+") or name.startswith("Loc+") or name.startswith("Pitching+"):
         return 1
 
     # Pitching context: batting result stats are bad when high (lower BA against = good)
@@ -9427,6 +9489,7 @@ def pitcher_quick_read_notes(pdf_df, arsenal, splits, allowed, pa_rates):
     notes.append(
         f"Overall: {total} pitches, {_fmt_pdf_value(pdf_df['Stuff+'].mean() if 'Stuff+' in pdf_df.columns else np.nan)} Stuff+, "
         f"{_fmt_pdf_value(pdf_df['Loc+'].mean() if 'Loc+' in pdf_df.columns else np.nan)} Loc+, "
+        f"{_fmt_pdf_value(pdf_df['Pitching+'].mean() if 'Pitching+' in pdf_df.columns else np.nan)} Pitching+, "
         f"{_fmt_pdf_value(allowed.get('BA'))}/{_fmt_pdf_value(allowed.get('OBP'))}/{_fmt_pdf_value(allowed.get('SLG'))} allowed."
     )
 
@@ -9571,6 +9634,7 @@ def summarize_pitching_staff(team_df: pd.DataFrame) -> pd.DataFrame:
             "OPS": allowed.get("OPS"),
             "Stuff+": g["Stuff+"].mean() if "Stuff+" in g.columns else np.nan,
             "Loc+": g["Loc+"].mean() if "Loc+" in g.columns else np.nan,
+            "Pitching+": g["Pitching+"].mean() if "Pitching+" in g.columns else np.nan,
             "Strike%": g["is_strike"].mean() * 100 if "is_strike" in g.columns and len(g) else np.nan,
             "Zone%": g["in_zone"].mean() * 100 if "in_zone" in g.columns and len(g) else np.nan,
             "CSW%": g["is_csw"].mean() * 100 if "is_csw" in g.columns and len(g) else np.nan,
@@ -9601,6 +9665,7 @@ def team_pitching_metrics(team_df: pd.DataFrame) -> dict:
         "OPS": allowed.get("OPS"),
         "Stuff+": team_df["Stuff+"].mean() if "Stuff+" in team_df.columns else np.nan,
         "Loc+": team_df["Loc+"].mean() if "Loc+" in team_df.columns else np.nan,
+        "Pitching+": team_df["Pitching+"].mean() if "Pitching+" in team_df.columns else np.nan,
         "Strike%": team_df["is_strike"].mean() * 100 if "is_strike" in team_df.columns and len(team_df) else np.nan,
         "Zone%": team_df["in_zone"].mean() * 100 if "in_zone" in team_df.columns and len(team_df) else np.nan,
         "CSW%": team_df["is_csw"].mean() * 100 if "is_csw" in team_df.columns and len(team_df) else np.nan,
@@ -9928,7 +9993,7 @@ def _add_scout_logo(ax, team_code: str, primary: str, accent: str,
 
 # Pitcher stats → D1 percentile key + direction mapping for cover page color boxes
 _COVER_PITCHER_PCTS = {
-    "Stuff+": ("Stuff+", True), "Loc+": ("Loc+", True),
+    "Stuff+": ("Stuff+", True), "Loc+": ("Loc+", True), "Pitching+": ("Pitching+", True),
     "K%":     ("K%P",    True), "BB%":  ("BB%P", False),
     "Whiff%": ("Whiff%P",True), "Zone%":("Zone%", True),
     "CSW%":   ("CSW%",   True), "GB%":  ("GB%P", True),
@@ -10328,7 +10393,7 @@ def _append_pitcher_scouting_pages(out_pdf, pdf_df: pd.DataFrame, pitcher: str, 
     pdf_df = pdf_df.copy()
     primary, accent = team_colors(team_code or team)
     pdf_df = add_perceived_velocity(pdf_df)
-    for col in ["pitch_abbr", "Velo", "PerceivedVelo", "IVB", "HB", "Ext", "RelH", "Stuff+", "Loc+", "in_zone", "is_swing", "is_whiff", "is_strike", "BatterSide"]:
+    for col in ["pitch_abbr", "Velo", "PerceivedVelo", "IVB", "HB", "Ext", "RelH", "Stuff+", "Loc+", "Pitching+", "in_zone", "is_swing", "is_whiff", "is_strike", "BatterSide"]:
         if col not in pdf_df.columns:
             pdf_df[col] = np.nan
     pdf_df["pitch_abbr"] = pdf_df["pitch_abbr"].fillna("UNK")
@@ -10351,6 +10416,7 @@ def _append_pitcher_scouting_pages(out_pdf, pdf_df: pd.DataFrame, pitcher: str, 
         ("Zone%", zone),
         ("CSW%", csw), ("Whiff%", whiff_pct), ("Stuff+", pdf_df["Stuff+"].mean() if "Stuff+" in pdf_df.columns else np.nan),
         ("Loc+", pdf_df["Loc+"].mean() if "Loc+" in pdf_df.columns else np.nan),
+        ("Pitching+", pdf_df["Pitching+"].mean() if "Pitching+" in pdf_df.columns else np.nan),
         ("BA", allowed["BA"]), ("OBP", allowed["OBP"]), ("SLG", allowed["SLG"]),
         ("BABIP", pa_rates.get("BABIP", np.nan)),
         ("BB%", pa_rates["BB%"]), ("K%", pa_rates["K%"]),
@@ -10369,6 +10435,7 @@ def _append_pitcher_scouting_pages(out_pdf, pdf_df: pd.DataFrame, pitcher: str, 
         RelHt=("RelH", "mean"),
         Stuff_plus=("Stuff+", "mean"),
         Loc_plus=("Loc+", "mean"),
+        Pitching_plus=("Pitching+", "mean"),
         Strike=("is_strike", "mean"),
         Zone=("in_zone", "mean"),
         Swings=("is_swing", "sum"),
@@ -10386,8 +10453,8 @@ def _append_pitcher_scouting_pages(out_pdf, pdf_df: pd.DataFrame, pitcher: str, 
         arsenal["AvgEV"] = np.nan
         arsenal["HardHit%"] = np.nan
 
-    arsenal = arsenal.rename(columns={"Stuff_plus": "Stuff+", "Loc_plus": "Loc+"})
-    arsenal = arsenal[["Pitch", "N", "Usage%", "Velo", "PerceivedVelo", "IVB", "HB", "Ext", "RelHt", "Stuff+", "Loc+", "Strike%", "Zone%", "Whiff%", "AvgEV", "HardHit%"]].round(1)
+    arsenal = arsenal.rename(columns={"Stuff_plus": "Stuff+", "Loc_plus": "Loc+", "Pitching_plus": "Pitching+"})
+    arsenal = arsenal[["Pitch", "N", "Usage%", "Velo", "PerceivedVelo", "IVB", "HB", "Ext", "RelHt", "Stuff+", "Loc+", "Pitching+", "Strike%", "Zone%", "Whiff%", "AvgEV", "HardHit%"]].round(1)
 
     splits = pitcher_side_pitch_splits(pdf_df)
     quick_notes = pitcher_quick_read_notes(pdf_df, arsenal, splits, allowed, pa_rates)
@@ -10489,8 +10556,9 @@ def _append_pitcher_scouting_pages(out_pdf, pdf_df: pd.DataFrame, pitcher: str, 
     try:
         pct_stats = _compute_pitcher_pct_stats(pdf_df)
         pct_rows_p = [
-            ("Stuff+", "Stuff+",    "{:.0f}",     pct_stats.get("Stuff+")),
-            ("Loc+",   "Loc+",      "{:.0f}",     pct_stats.get("Loc+")),
+            ("Stuff+", "Stuff+",    "{:.1f}",     pct_stats.get("Stuff+")),
+            ("Loc+",   "Loc+",      "{:.1f}",     pct_stats.get("Loc+")),
+            ("Pitching+", "Pitching+", "{:.1f}",  pct_stats.get("Pitching+")),
             ("Velo",   "FB Velo",   "{:.1f}",     pct_stats.get("Velo")),
             ("Strike%","Strike%",   "{:.1f}%",    pct_stats.get("Strike%")),
             ("Whiff%", "Whiff%",    "{:.1f}%",    pct_stats.get("Whiff%")),
@@ -10548,7 +10616,7 @@ def build_team_scouting_pdf(df: pd.DataFrame, team: str, include_individual_repo
     tendency_summary = team_hitter_tendencies(hitters_df)
 
     hitter_cols = ["Batter", "PA", "BA", "OBP", "SLG", "OPS", "wOBA", "Bat+", "BB%", "K%", "AvgEV", "HardHit%", "Whiff%", "Chase%"]
-    pitcher_cols = ["Pitcher", "Pitches", "BF", "BA", "OBP", "SLG", "OPS", "Stuff+", "Loc+", "Strike%", "Zone%", "CSW%", "Whiff%", "BB%", "K%", "AvgEV", "HH%"]
+    pitcher_cols = ["Pitcher", "Pitches", "BF", "BA", "OBP", "SLG", "OPS", "Stuff+", "Loc+", "Pitching+", "Strike%", "Zone%", "CSW%", "Whiff%", "BB%", "K%", "AvgEV", "HH%"]
     tendency_cols = ["Hitter", "Side", "BIP", "Pull%", "Middle%", "Oppo%", "GB%", "Pull GB%", "Middle GB%", "Oppo FB%", "HH%", "AvgEV", "Tendency"]
     hitter_summary = _table_columns(hitter_summary, hitter_cols)
     pitcher_summary = _table_columns(pitcher_summary, pitcher_cols)
@@ -10567,7 +10635,7 @@ def build_team_scouting_pdf(df: pd.DataFrame, team: str, include_individual_repo
                 lambda value: textwrap.shorten(str(value), width=32, placeholder="...")
             )
     hitter_preview_cols = ["Batter", "PA", "BA", "OBP", "SLG", "OPS", "Bat+", "AvgEV", "HH%"]
-    pitcher_preview_cols = ["Pitcher", "Pitches", "BF", "BA", "SLG", "Stuff+", "Loc+", "K%", "BB%", "Whiff%"]
+    pitcher_preview_cols = ["Pitcher", "Pitches", "BF", "BA", "SLG", "Stuff+", "Loc+", "Pitching+", "K%", "BB%", "Whiff%"]
     hitter_preview = _table_columns(hitter_summary, hitter_preview_cols)
     pitcher_preview = _table_columns(pitcher_summary, pitcher_preview_cols)
 
@@ -10580,27 +10648,32 @@ def build_team_scouting_pdf(df: pd.DataFrame, team: str, include_individual_repo
             HB=("HB", "mean"),
             Stuff_plus=("Stuff+", "mean"),
             Loc_plus=("Loc+", "mean"),
+            Pitching_plus=("Pitching+", "mean") if "Pitching+" in pitchers_df.columns else ("Loc+", "mean"),
             Zone=("in_zone", "mean"),
             Swings=("is_swing", "sum"),
             Whiffs=("is_whiff", "sum"),
-        ).reset_index().rename(columns={"pitch_abbr": "Pitch", "Stuff_plus": "Stuff+", "Loc_plus": "Loc+"})
+        ).reset_index().rename(columns={"pitch_abbr": "Pitch", "Stuff_plus": "Stuff+", "Loc_plus": "Loc+",
+                                        "Pitching_plus": "Pitching+"})
+        if "Pitching+" not in pitchers_df.columns:
+            pitch_mix["Pitching+"] = np.nan
         pitch_mix["Usage%"] = pitch_mix["N"] / max(pitch_mix["N"].sum(), 1) * 100
         pitch_mix["Zone%"] = pitch_mix["Zone"] * 100
         pitch_mix["Whiff%"] = np.where(pitch_mix["Swings"] > 0, pitch_mix["Whiffs"] / pitch_mix["Swings"] * 100, np.nan)
-        pitch_mix = pitch_mix[["Pitch", "N", "Usage%", "Velo", "IVB", "HB", "Stuff+", "Loc+", "Zone%", "Whiff%"]].round(1).sort_values("N", ascending=False)
+        pitch_mix = pitch_mix[["Pitch", "N", "Usage%", "Velo", "IVB", "HB", "Stuff+", "Loc+", "Pitching+", "Zone%", "Whiff%"]].round(1).sort_values("N", ascending=False)
 
     metric_pairs = [
         ("Team", report_team), ("Hitter PA", hitting.get("PA")), ("Team BA", hitting.get("BA")), ("Team OBP", hitting.get("OBP")),
         ("Team SLG", hitting.get("SLG")), ("Team OPS", hitting.get("OPS")), ("Team wOBA", hitting.get("wOBA")), ("Team Bat+", hitting.get("Bat+")),
         ("Avg EV", hitting.get("AvgEV")), ("HH%", hitting.get("HH%")), ("Staff Pitches", pitching.get("Pitches")), ("BF", pitching.get("BF")),
         ("BA Allowed", pitching.get("BA")), ("SLG Allowed", pitching.get("SLG")), ("Staff Stuff+", pitching.get("Stuff+")), ("Staff Loc+", pitching.get("Loc+")),
+        ("Staff Pitching+", pitching.get("Pitching+")),
     ]
 
     notes = [
         f"Offense: {_fmt_pdf_value(hitting.get('BA'))}/{_fmt_pdf_value(hitting.get('OBP'))}/{_fmt_pdf_value(hitting.get('SLG'))}, {_fmt_pdf_value(hitting.get('wOBA'))} wOBA, {hitting.get('wRC+', '-')} wRC+.",
         f"Contact: {_fmt_pdf_value(hitting.get('AvgEV'))} Avg EV, {_fmt_pdf_value(hitting.get('HH%'))}% HH, {_fmt_pdf_value(hitting.get('Whiff%'))}% whiff, {_fmt_pdf_value(hitting.get('Chase%'))}% chase.",
         f"Pitching: {_fmt_pdf_value(pitching.get('BA'))}/{_fmt_pdf_value(pitching.get('OBP'))}/{_fmt_pdf_value(pitching.get('SLG'))} allowed, {_fmt_pdf_value(pitching.get('K%'))}% K, {_fmt_pdf_value(pitching.get('BB%'))}% BB.",
-        f"Run prevention indicators: {_fmt_pdf_value(pitching.get('Stuff+'))} Stuff+, {_fmt_pdf_value(pitching.get('Loc+'))} Loc+, {_fmt_pdf_value(pitching.get('Zone%'))}% Zone, {_fmt_pdf_value(pitching.get('Whiff%'))}% Whiff.",
+        f"Run prevention indicators: {_fmt_pdf_value(pitching.get('Stuff+'))} Stuff+, {_fmt_pdf_value(pitching.get('Loc+'))} Loc+, {_fmt_pdf_value(pitching.get('Pitching+'))} Pitching+, {_fmt_pdf_value(pitching.get('Zone%'))}% Zone, {_fmt_pdf_value(pitching.get('Whiff%'))}% Whiff.",
     ]
 
     buf = BytesIO()
@@ -10719,6 +10792,7 @@ def _scouting_pitcher_summary(df: pd.DataFrame, group_col="Pitcher") -> pd.DataF
             "Velo": pd.to_numeric(g.get("Velo", pd.Series(dtype=float)), errors="coerce").mean(),
             "Stuff+": pd.to_numeric(g.get("Stuff+", pd.Series(dtype=float)), errors="coerce").mean(),
             "Loc+": pd.to_numeric(g.get("Loc+", pd.Series(dtype=float)), errors="coerce").mean(),
+            "Pitching+": pd.to_numeric(g.get("Pitching+", pd.Series(dtype=float)), errors="coerce").mean(),
             "Strike%": pitch_call.isin(strike_calls).mean() * 100 if len(g) else np.nan,
             "Zone%": pd.to_numeric(g.get("in_zone", pd.Series(dtype=float)), errors="coerce").mean() * 100,
             "Whiff%": whiffs / swings * 100 if swings else np.nan,
@@ -10835,7 +10909,7 @@ def advanced_scouting_section(df: pd.DataFrame, team: str, team_label: str):
             st.info(f"No pitcher rows found for {team_label}.")
         else:
             pitcher_summary = _scouting_pitcher_summary(team_pitchers, "Pitcher")
-            show = ["Pitcher", "Pitches", "Batters", "Primary", "Velo", "Stuff+", "Loc+", "Strike%", "Zone%", "Whiff%", "K%", "BB%", "BA", "OBP", "SLG", "OPS"]
+            show = ["Pitcher", "Pitches", "Batters", "Primary", "Velo", "Stuff+", "Loc+", "Pitching+", "Strike%", "Zone%", "Whiff%", "K%", "BB%", "BA", "OBP", "SLG", "OPS"]
             if pitcher_summary.empty:
                 st.info("No pitcher summary available for this team.")
             else:
@@ -10856,16 +10930,18 @@ def advanced_scouting_section(df: pd.DataFrame, team: str, team_label: str):
                             HB=("HB", "mean") if "HB" in pdf.columns else ("pitch_abbr", "count"),
                             Stuff_plus=("Stuff+", "mean") if "Stuff+" in pdf.columns else ("pitch_abbr", "count"),
                             Loc_plus=("Loc+", "mean") if "Loc+" in pdf.columns else ("pitch_abbr", "count"),
+                            Pitching_plus=("Pitching+", "mean") if "Pitching+" in pdf.columns else ("pitch_abbr", "count"),
                             Strike=("is_strike", "mean") if "is_strike" in pdf.columns else ("pitch_abbr", "count"),
                             Zone=("in_zone", "mean") if "in_zone" in pdf.columns else ("pitch_abbr", "count"),
                             Swings=("is_swing", "sum") if "is_swing" in pdf.columns else ("pitch_abbr", "count"),
                             Whiffs=("is_whiff", "sum") if "is_whiff" in pdf.columns else ("pitch_abbr", "count"),
-                        ).reset_index().rename(columns={"pitch_abbr": "Pitch", "Stuff_plus": "Stuff+", "Loc_plus": "Loc+"})
+                        ).reset_index().rename(columns={"pitch_abbr": "Pitch", "Stuff_plus": "Stuff+", "Loc_plus": "Loc+",
+                                                        "Pitching_plus": "Pitching+"})
                         arsenal["Usage%"] = arsenal["N"] / arsenal["N"].sum() * 100
                         arsenal["Strike%"] = arsenal["Strike"] * 100 if "is_strike" in pdf.columns else np.nan
                         arsenal["Zone%"] = arsenal["Zone"] * 100
                         arsenal["Whiff%"] = np.where(arsenal["Swings"] > 0, arsenal["Whiffs"] / arsenal["Swings"] * 100, np.nan)
-                        show_ars = ["Pitch", "N", "Usage%", "Velo", "IVB", "HB", "Stuff+", "Loc+", "Strike%", "Zone%", "Whiff%"]
+                        show_ars = ["Pitch", "N", "Usage%", "Velo", "IVB", "HB", "Stuff+", "Loc+", "Pitching+", "Strike%", "Zone%", "Whiff%"]
                         st.dataframe(style_scouting_dataframe(_table_columns(arsenal.round(1), show_ars), context="pitching"), use_container_width=True, hide_index=True)
                     else:
                         st.info("No pitch-type column available.")
@@ -11093,7 +11169,10 @@ def scouting_zone_page(all_pitches_df: pd.DataFrame):
                 stuff_summary = sub.groupby("Pitcher").agg(Stuff_plus=("Stuff+", "mean")).reset_index()
                 loc_summary = sub.groupby("Pitcher").agg(Loc_plus=("Loc+", "mean")).reset_index()
                 summary = summary.merge(stuff_summary, on="Pitcher", how="left").merge(loc_summary, on="Pitcher", how="left")
-                summary = summary.rename(columns={"Stuff_plus": "Stuff+", "Loc_plus": "Loc+"})
+                if "Pitching+" in sub.columns:
+                    pit_summary = sub.groupby("Pitcher").agg(Pitching_plus=("Pitching+", "mean")).reset_index()
+                    summary = summary.merge(pit_summary, on="Pitcher", how="left")
+                summary = summary.rename(columns={"Stuff_plus": "Stuff+", "Loc_plus": "Loc+", "Pitching_plus": "Pitching+"})
             summary = summary.sort_values("HardHit%", ascending=True)
             table_context = "pitching"
         st.dataframe(style_scouting_dataframe(summary, context=table_context), use_container_width=True, hide_index=True)
@@ -11134,6 +11213,7 @@ def scouting_zone_page(all_pitches_df: pd.DataFrame):
             "Pitchers": team_pitchers["Pitcher"].nunique() if "Pitcher" in team_pitchers.columns else 0,
             "Staff Stuff+": round(pitching.get("Stuff+", np.nan), 1) if pd.notna(pitching.get("Stuff+", np.nan)) else np.nan,
             "Staff Loc+": round(pitching.get("Loc+", np.nan), 1) if pd.notna(pitching.get("Loc+", np.nan)) else np.nan,
+            "Staff Pitching+": round(pitching.get("Pitching+", np.nan), 1) if pd.notna(pitching.get("Pitching+", np.nan)) else np.nan,
         }])
         st.dataframe(style_scouting_dataframe(preview, context="hitting"), hide_index=True, use_container_width=True)
         with st.spinner("Building team scouting PDF..."):
@@ -12572,7 +12652,7 @@ def _practice_arsenal_table(pdf: pd.DataFrame) -> pd.DataFrame:
         return pd.DataFrame()
 
     work = pdf.copy()
-    for col in ["Velo", "PerceivedVelo", "IVB", "HB", "Spin", "Ext", "RelH", "RelS", "Stuff+", "Loc+"]:
+    for col in ["Velo", "PerceivedVelo", "IVB", "HB", "Spin", "Ext", "RelH", "RelS", "Stuff+", "Loc+", "Pitching+"]:
         if col in work.columns:
             work[col] = pd.to_numeric(work[col], errors="coerce")
 
@@ -12587,12 +12667,17 @@ def _practice_arsenal_table(pdf: pd.DataFrame) -> pd.DataFrame:
         RelHt=("RelH", "mean") if "RelH" in work.columns else ("pitch_abbr", "count"),
         StuffPlus=("Stuff+", "mean") if "Stuff+" in work.columns else ("pitch_abbr", "count"),
         LocPlus=("Loc+", "mean") if "Loc+" in work.columns else ("pitch_abbr", "count"),
+        PitchingPlus=("Pitching+", "mean") if "Pitching+" in work.columns else ("pitch_abbr", "count"),
         Zone=("in_zone", "mean") if "in_zone" in work.columns else ("pitch_abbr", "count"),
         Strike=("is_strike", "mean") if "is_strike" in work.columns else ("pitch_abbr", "count"),
         CSW=("is_csw", "mean") if "is_csw" in work.columns else ("pitch_abbr", "count"),
         Swings=("is_swing", "sum") if "is_swing" in work.columns else ("pitch_abbr", "count"),
         Whiffs=("is_whiff", "sum") if "is_whiff" in work.columns else ("pitch_abbr", "count"),
-    ).reset_index().rename(columns={"pitch_abbr": "Pitch", "StuffPlus": "Stuff+", "LocPlus": "Loc+"})
+    ).reset_index().rename(columns={"pitch_abbr": "Pitch", "StuffPlus": "Stuff+", "LocPlus": "Loc+",
+                                                "PitchingPlus": "Pitching+"})
+    for _c in ("Stuff+", "Loc+", "Pitching+"):
+        if _c not in work.columns:
+            grouped[_c] = np.nan
 
     total = max(len(work), 1)
     grouped["Usage%"] = grouped["N"] / total * 100
@@ -12602,7 +12687,7 @@ def _practice_arsenal_table(pdf: pd.DataFrame) -> pd.DataFrame:
     grouped["Whiff%"] = np.where(grouped["Swings"] > 0, grouped["Whiffs"] / grouped["Swings"] * 100, np.nan)
     view_cols = [
         "Pitch", "N", "Usage%", "Velo", "PerVelo", "IVB", "HB", "Spin",
-        "Ext", "RelHt", "Stuff+", "Loc+", "Zone%", "Strike%", "CSW%", "Whiff%",
+        "Ext", "RelHt", "Stuff+", "Loc+", "Pitching+", "Zone%", "Strike%", "CSW%", "Whiff%",
     ]
     return grouped[[c for c in view_cols if c in grouped.columns]].round(1).sort_values("N", ascending=False)
 
@@ -12704,8 +12789,9 @@ def practice_review_page(page_title="Bullpen Review", allowed_session_types=None
     m3.metric("PerVelo", _fmt_pdf_value(_practice_metric_value(pdf, "PerceivedVelo"), "PerceivedVelo"))
     m4.metric("Stuff+", _fmt_pdf_value(_practice_metric_value(pdf, "Stuff+"), "Stuff+"))
 
-    m5, m6, m7, m8 = st.columns(4)
+    m5, m6, m7, m8, m9 = st.columns(5)
     m5.metric("Loc+", _fmt_pdf_value(_practice_metric_value(pdf, "Loc+"), "Loc+"))
+    m9.metric("Pitching+", _fmt_pdf_value(_practice_metric_value(pdf, "Pitching+"), "Pitching+"))
     m6.metric("Strike%", f"{_fmt_pdf_value(_practice_metric_value(pdf, 'is_strike', pct=True), 'Strike%')}%")
     m7.metric("Zone%", f"{_fmt_pdf_value(_practice_metric_value(pdf, 'in_zone', pct=True), 'Zone%')}%")
     m8.metric("CSW%", f"{_fmt_pdf_value(_practice_metric_value(pdf, 'is_csw', pct=True), 'CSW%')}%")
@@ -12756,7 +12842,7 @@ def practice_review_page(page_title="Bullpen Review", allowed_session_types=None
     raw_cols = [
         "PracticeSession", "SessionType", "Pitcher", "PitcherTeam", "Batter", "pitch_abbr",
         "Velo", "PerceivedVelo", "IVB", "HB", "Spin", "Ext", "PlateLocSide",
-        "PlateLocHeight", "PitchCall", "PlayResult", "Stuff+", "Loc+",
+        "PlateLocHeight", "PitchCall", "PlayResult", "Stuff+", "Loc+", "Pitching+",
     ]
     raw_view = _table_columns(pdf, raw_cols).copy()
     st.dataframe(style_scouting_dataframe(raw_view.head(500), context="pitching"), use_container_width=True, hide_index=True)
@@ -13430,6 +13516,7 @@ def intersquad_outing_grades_board(df: pd.DataFrame, min_pitches=10) -> pd.DataF
             "Eff Grade": eff_letter,
             "Stuff+": m["stuff"],
             "Loc+": m["loc"],
+            "Pitching+": m["pitching"],
             "Strike%": m["strike"],
             "Chase%": chase_pct(g),
             "FPS%": m["fps"],
@@ -13484,7 +13571,7 @@ def intersquad_outing_review(df: pd.DataFrame, staff_df: pd.DataFrame, section: 
         def _fmt(v, suffix=""):
             return "—" if pd.isna(v) else f"{v:.1f}{suffix}"
 
-        mc = st.columns(12)
+        mc = st.columns(13)
         mc[0].metric("Pitches", f"{m['pitches']:,}")
         mc[1].metric("Batters", f"{batters}")
         mc[2].metric("Strike%", _fmt(m["strike"], "%"))
@@ -13497,6 +13584,7 @@ def intersquad_outing_review(df: pd.DataFrame, staff_df: pd.DataFrame, section: 
         mc[9].metric("Barrel%", _fmt(m["barrel"], "%"))
         mc[10].metric("Stuff+", _fmt(m["stuff"]))
         mc[11].metric("Loc+", _fmt(m["loc"]))
+        mc[12].metric("Pitching+", _fmt(m["pitching"]))
 
         _render_outing_grade(m["stuff"], m["loc"], m["fps"], m["csw"], m["whiff"], m["bb"], m["avg_ev"], m["hh"], m["barrel"])
         _render_stuff_grade(m["stuff"], m["loc"])
@@ -13802,7 +13890,7 @@ def intersquad_leaderboard_page():
         pitcher_cols = [
             "Rank", "Pitcher", "Pitches", "Batters", "IP", "ERA", "Primary Pitch",
             "Velo", "MaxVelo", "Strike%", "Zone%", "Chase%", "K", "BB", "K%", "BB%", "BA", "OBP", "SLG", "OPS",
-            "Ext", "Stuff+", "Loc+",
+            "Ext", "Stuff+", "Loc+", "Pitching+",
         ]
         if pitcher_board.empty:
             st.info("No pitchers meet the selected pitch threshold.")
@@ -13919,7 +14007,7 @@ def intersquad_leaderboard_page():
                 else:
                     st.dataframe(
                         style_scouting_dataframe(
-                            _table_columns(p_arsenal, ["Pitch", "N", "Usage%", "Velo", "IVB", "HB", "Ext", "Stuff+", "Loc+", "Strike%", "Zone%", "Avg EV", "GB%"]),
+                            _table_columns(p_arsenal, ["Pitch", "N", "Usage%", "Velo", "IVB", "HB", "Ext", "Stuff+", "Loc+", "Pitching+", "Strike%", "Zone%", "Avg EV", "GB%"]),
                             context="pitching",
                         ),
                         use_container_width=True,
@@ -13952,7 +14040,7 @@ def intersquad_leaderboard_page():
         with pt_cols[0]:
             pt_min = st.slider("Minimum pitches per type", 1, 30, 3, 1, key="intersquad_pt_min")
         with pt_cols[1]:
-            pt_sort = st.radio("Sort by", ["Stuff+", "Loc+", "Velo", "Strike%", "Whiff%"], horizontal=True, key="intersquad_pt_sort")
+            pt_sort = st.radio("Sort by", ["Stuff+", "Loc+", "Pitching+", "Velo", "Strike%", "Whiff%"], horizontal=True, key="intersquad_pt_sort")
         pt_board = pitch_type_plus_leaderboard(staff_df, min_pitches=pt_min)
         if pt_board.empty:
             st.info("No pitch-type data meets the minimum.")
@@ -13964,7 +14052,7 @@ def intersquad_leaderboard_page():
             view = view.sort_values(["Pitch", pt_sort] if pt_pick == "All" else [pt_sort], ascending=[True, False] if pt_pick == "All" else [False])
             pt_view_cols = [
                 "Pitch", "Pitcher", "Pitches", "Stuff+", "Stuff+ LHH", "Stuff+ RHH",
-                "Loc+", "Loc+ LHH", "Loc+ RHH", "Velo", "IVB", "HB", "Strike%", "Zone%", "Whiff%",
+                "Loc+", "Loc+ LHH", "Loc+ RHH", "Pitching+", "Pitching+ LHH", "Pitching+ RHH", "Velo", "IVB", "HB", "Strike%", "Zone%", "Whiff%",
             ]
             shown = _stat_column_picker(
                 "intersquad_pitch_type_stats",
@@ -14021,9 +14109,9 @@ def glossary_page():
 - **BB%** (10%): Walk rate per PA · D1 avg = 12% (higher than MLB 8.2%) · 3.0 pts per % below average · 8% BB → score ~112 · 18% BB → score ~82
 - **FPS%** (10%): First-pitch strike rate · D1 avg = 58% · 2.0 pts per % above average · 65% FPS → score ~114
 
-**Pitch Models (15%) — already 100-centered:**
-- **Stuff+** (8%): Raw pitch quality from the Stuff+ model — used at face value since 100 already equals D1 average
-- **Loc+** (7%): Location quality from the Location+ model — same 100-centered scale
+**Pitch Models (15%) — stretched to the same spread as the other inputs:**
+- **Stuff+** (8%): Raw pitch quality from the Stuff+ model. Score = 100 + (Stuff+ − 100) × 1.37, because a D1 outing's Stuff+ has an SD of 7.3 and the other inputs move about 10 points per SD
+- **Loc+** (7%): Location quality from the Location+ model. Score = 100 + (Loc+ − 100) × 4.5, because outing Loc+ is tight (SD 2.2) — a 102 Loc+ outing scores about 109
 
 **Letter grade cutoffs (combined score → grade):**
 
@@ -14053,21 +14141,21 @@ def glossary_page():
 - Where the pitch was thrown, the count and the result are never inputs
 - **100 = D1 average, 10 points = one standard deviation on a single pitch.** See "Stuff+, Location+ and Pitching+" below for how the models are built
 
-**Letter grade cutoffs (same thresholds as Outing Grade):**
+**Letter grade cutoffs (set from the D1 distribution of outing Stuff+, 51,448 outings of 15+ pitches):**
 
-| Grade | Stuff+ | Label |
-|---|---|---|
-| A+ | ≥ 118 | Elite Stuff |
-| A | ≥ 113 | Excellent |
-| A- | ≥ 108 | Very Good |
-| B+ | ≥ 105 | Good |
-| B | ≥ 102 | Above Average |
-| B- | ≥ 99 | Average |
-| C+ | ≥ 96 | Below Average |
-| C | ≥ 92 | Struggling |
-| C- | ≥ 87 | Poor |
-| D | ≥ 80 | Very Poor |
-| F | < 80 | Rough |
+| Grade | Stuff+ | Label | About |
+|---|---|---|---|
+| A+ | ≥ 115 | Elite Stuff | top 2% |
+| A | ≥ 112 | Excellent | top 5% |
+| A- | ≥ 109 | Very Good | top 10% |
+| B+ | ≥ 106 | Good | top 20% |
+| B | ≥ 103 | Above Average | top 35% |
+| B- | ≥ 99 | Average | middle |
+| C+ | ≥ 96 | Below Average | bottom 40% |
+| C | ≥ 92 | Struggling | bottom 25% |
+| C- | ≥ 88 | Poor | bottom 10% |
+| D | ≥ 84 | Very Poor | bottom 4% |
+| F | < 84 | Rough | bottom 2% |
 
 **How to use it alongside Outing Grade:**
 - **High Stuff + High Outing** → elite outing, stuff and execution both firing
@@ -14149,8 +14237,8 @@ Baseball's IP notation (e.g., "5.2") is not a decimal — it means 5 full inning
         {"Metric": "Whiff%",          "D1 Average": "22%",       "Direction": "Higher = better",           "Score formula": "100 + (Whiff% − 22.0) × 2.5 — 28% whiff → ~115"},
         {"Metric": "BB%",             "D1 Average": "12%",       "Direction": "Lower = better (inverted)", "Score formula": "100 + (12.0 − BB%) × 3.0 — 8% BB → ~112, 18% BB → ~82"},
         {"Metric": "FPS%",            "D1 Average": "58%",       "Direction": "Higher = better",           "Score formula": "100 + (FPS% − 58.0) × 2.0 — 65% FPS → ~114"},
-        {"Metric": "Stuff+",          "D1 Average": "100",       "Direction": "Higher = better",           "Score formula": "Used at face value — already 100-centered by the Stuff+ model"},
-        {"Metric": "Loc+",            "D1 Average": "100",       "Direction": "Higher = better",           "Score formula": "Used at face value — already 100-centered by the Location+ model"},
+        {"Metric": "Stuff+",          "D1 Average": "100",       "Direction": "Higher = better",           "Score formula": "100 + (Stuff+ − 100) × 1.37 (stretched to a 10-pt outing SD)"},
+        {"Metric": "Loc+",            "D1 Average": "100",       "Direction": "Higher = better",           "Score formula": "100 + (Loc+ − 100) × 4.5 (stretched to a 10-pt outing SD)"},
     ])
     st.dataframe(anchor_terms, hide_index=True, use_container_width=True)
 
@@ -14240,7 +14328,7 @@ Baseball's IP notation (e.g., "5.2") is not a decimal — it means 5 full inning
     st.markdown("### Color Scale Logic")
     color_terms = pd.DataFrame([
         {"Area": "Color direction",     "App logic": "Blue = weaker/worse. Red = stronger/better. Context-aware — the same stat colors differently for pitchers vs. hitters."},
-        {"Area": "Pitching context",    "App logic": "Red is good for: Stuff+, Loc+, K%, Zone%, CSW%, Whiff%, Strike%, GB%, Ext, Swing% (induced), O-Swing% (induced). Red is bad for: BB%, BA/OBP/SLG/xBA/xSLG/xwOBA allowed, Avg EV, HH%, Barrel%, Z-Contact%, O-Contact% allowed."},
+        {"Area": "Pitching context",    "App logic": "Red is good for: Stuff+, Loc+, Pitching+, K%, Zone%, CSW%, Whiff%, Strike%, GB%, Ext, Swing% (induced), O-Swing% (induced). Red is bad for: BB%, BA/OBP/SLG/xBA/xSLG/xwOBA allowed, Avg EV, HH%, Barrel%, Z-Contact%, O-Contact% allowed."},
         {"Area": "Hitting context",     "App logic": "Red is good for: BA, OBP, SLG, HR, xHB, wOBA, Bat+, xBA, xSLG, xwOBA, Avg EV, Max EV, EV90, HH%, Barrel%, BB%, Z-Swing%, Z-Contact%, O-Contact%. Red is bad for: K%, Whiff%, Chase%, O-Swing%."},
         {"Area": "Swing% (neutral)",    "App logic": "Swing% has no color — there is no universally good/bad swing rate. It is displayed as an informational stat only."},
         {"Area": "Benchmarking",        "App logic": "Color scales use the 10th–90th percentile range of the selected table's own data so grades are relative to the sample shown, not a fixed league average."},
@@ -14272,21 +14360,21 @@ Baseball's IP notation (e.g., "5.2") is not a decimal — it means 5 full inning
     st.markdown("### Report Formatting")
     report_terms = pd.DataFrame([
         {"Area": "Postgame / Season graphics",
-         "App logic": "Pitch movement, LHH/RHH location maps, pitch usage by batter side, and arsenal table: Pitch, N, Usage%, Velo, PerVelo, IVB, HB, Spin, Stuff+, Loc+, CSW%, Whiff%, Strike%, Zone%, Avg EV, xBA, HH%, Barrel%. xBA appears between Avg EV and HH% — colored red when low (lower xBA allowed = better for pitcher)."},
+         "App logic": "Pitch movement, LHH/RHH location maps, pitch usage by batter side, and arsenal table: Pitch, N, Usage%, Velo, PerVelo, IVB, HB, Spin, Stuff+, Loc+, Pitching+, CSW%, Whiff%, Strike%, Zone%, Avg EV, xBA, HH%, Barrel%. xBA appears between Avg EV and HH% — colored red when low (lower xBA allowed = better for pitcher)."},
         {"Area": "Hitter scouting PDF — page 1",
          "App logic": "Header strip: PA · BA · OBP · SLG · Bat+ · wOBA · xBA · K% · BB% · HH% · Wh%. Main content: vs Pitch Type table (BA, xBA, SLG, Sw%, Wh%, Ch%, EV, HH%) · Count Tendencies · vs Pitcher Hand (wOBA, xBA, Wh%, Ch%, HH%, EV) · Quick Reads. Stat key at bottom: EV=Avg Exit Velo · HH%=Hard Hit% · Sw%=Swing% · Wh%=Whiff% · Ch%=Chase% · xBA=Expected BA."},
         {"Area": "Hitter scouting PDF — page 2",
          "App logic": "Spray chart (left) · Avg EV by Zone + Whiff% by Zone heatmaps (right top) · Most Damage vs + Misses/Chases tables (right bottom) · D1 percentile tile strip at bottom (Bat+, wOBA, xBA, BA, SLG, K%, BB%, Wh%, HH%, Avg EV, Barrel%). All columns abbreviated to prevent overlap."},
         {"Area": "Pitcher scouting PDF",
-         "App logic": "Cover page: Stuff+, Loc+, BA/OBP/SLG/xBA/xSLG/xwOBA allowed, BABIP, GB%, K%, BB%, Avg EV allowed, HH% allowed. Plus movement chart, location heatmaps, and arsenal pages. The arsenal table includes Strike% per pitch type."},
+         "App logic": "Cover page: Stuff+, Loc+, Pitching+, BA/OBP/SLG/xBA/xSLG/xwOBA allowed, BABIP, GB%, K%, BB%, Avg EV allowed, HH% allowed. Plus movement chart, location heatmaps, and arsenal pages. The arsenal table includes Strike% per pitch type."},
         {"Area": "PDF column abbreviations",
          "App logic": "EV = Avg Exit Velo · HH% = Hard Hit% (≥95 mph) · Wh% = Whiff% · Ch% = Chase% · Sw% = Swing% · PerVelo = Perceived Velocity. Abbreviations used throughout hitter PDFs to prevent header overflow in compact tables."},
         {"Area": "Decimal display",
-         "App logic": "Slash-line stats, wOBA, xBA, xSLG, xwOBA, and BABIP show three decimals (.xxx). Percentages, velocity, movement, Stuff+, and Loc+ show one decimal. Counts (HR, xHB, PA, K, BB) show whole numbers."},
+         "App logic": "Slash-line stats, wOBA, xBA, xSLG, xwOBA, and BABIP show three decimals (.xxx). Percentages, velocity, movement, Stuff+, Loc+ and Pitching+ show one decimal. Counts (HR, xHB, PA, K, BB) show whole numbers."},
         {"Area": "Pitch mix bar",
          "App logic": "Color-coded bar in stat cards and PDF footers showing each pitch type's usage share."},
         {"Area": "Game Review pitching table",
-         "App logic": "Pitcher summary includes: Pitches, Stuff+, Loc+, Velo, Strike%, CSW%, Whiff%, Zone%, K%, BB%, BA vs, xBA vs, SLG vs, xSLG vs, xwOBA vs, Avg EV, HH% vs. The xBA/xSLG/xwOBA allowed columns are colored with lower=better (red at low values)."},
+         "App logic": "Pitcher summary includes: Pitches, Stuff+, Loc+, Pitching+, Velo, Strike%, CSW%, Whiff%, Zone%, K%, BB%, BA vs, xBA vs, SLG vs, xSLG vs, xwOBA vs, Avg EV, HH% vs. The xBA/xSLG/xwOBA allowed columns are colored with lower=better (red at low values)."},
         {"Area": "Game Review hitting table",
          "App logic": "Hitter summary includes: PA, AB, H, 2B, 3B, HR, BB, K, wOBA, Bat+, Avg EV, Max EV, HH%, xBA, xSLG, xwOBA, Whiff%, Chase%."},
         {"Area": "Season Grade Trends",
@@ -14303,7 +14391,7 @@ Baseball's IP notation (e.g., "5.2") is not a decimal — it means 5 full inning
         {"Area": "How it works",
          "App logic": "Your question is sent to Groq (LLaMA 3.3 70B, free tier). The AI parses it into structured parameters (player name, pitch type, opponent, metric). The app then filters the DataFrame and computes the answer — the AI never touches raw data directly."},
         {"Area": "Supported pitcher queries",
-         "App logic": "Avg velo, max velo, Stuff+, Loc+, CSW%, Whiff%, K%, BB%, first-pitch strike%, GB%, Avg EV allowed, spin rate, pitch count, pitch usage breakdown, full stat summary."},
+         "App logic": "Avg velo, max velo, Stuff+, Loc+, Pitching+, CSW%, Whiff%, K%, BB%, first-pitch strike%, GB%, Avg EV allowed, spin rate, pitch count, pitch usage breakdown, full stat summary."},
         {"Area": "Supported hitter queries",
          "App logic": "Avg EV, Max EV, Hard Hit%, Barrel%, Whiff%, K%, BB%, xBA, xSLG, xwOBA, full stat summary. Can filter by opponent pitcher handedness or specific opponent team."},
         {"Area": "Filters available",
@@ -14477,6 +14565,7 @@ def _game_review_pitching(pitch_df: pd.DataFrame, team_label="Fordham"):
                 "Pitches":  len(pdf),
                 "Stuff+":   round(stats.get("Stuff+") or np.nan, 1),
                 "Loc+":     round(stats.get("Loc+") or np.nan, 1),
+                "Pitching+": round(stats.get("Pitching+") or np.nan, 1),
                 "Velo":     round(stats.get("Velo") or np.nan, 1),
                 "Strike%":  round(stats.get("Strike%", np.nan), 1),
                 "CSW%":     round(float(pdf["is_csw"].mean()*100) if "is_csw" in pdf.columns else np.nan, 1),
@@ -14549,7 +14638,7 @@ def _game_review_pitching(pitch_df: pd.DataFrame, team_label="Fordham"):
                         HB=("HB","mean"),
                     ).reset_index().rename(columns={"pitch_abbr":"Pitch"})
                     arsen["Usage%"] = (arsen["N"]/arsen["N"].sum()*100).round(1)
-                    for extra_col, src in [("Stuff+","Stuff+"),("Loc+","Loc+")]:
+                    for extra_col, src in [("Stuff+","Stuff+"),("Loc+","Loc+"),("Pitching+","Pitching+")]:
                         if src in pdf.columns:
                             arsen = arsen.merge(
                                 pdf.groupby("pitch_abbr")[src].mean().reset_index().rename(columns={"pitch_abbr":"Pitch",src:extra_col}),
@@ -14568,7 +14657,7 @@ def _game_review_pitching(pitch_df: pd.DataFrame, team_label="Fordham"):
                             arsen["xBA vs"] = arsen["xBA vs"].round(3)
                     except Exception:
                         pass
-                    show_cols = [c for c in ["Pitch","N","Usage%","Velo","IVB","HB","Stuff+","Loc+","Strike%","Whiff%","xBA vs"] if c in arsen.columns]
+                    show_cols = [c for c in ["Pitch","N","Usage%","Velo","IVB","HB","Stuff+","Loc+","Pitching+","Strike%","Whiff%","xBA vs"] if c in arsen.columns]
                     st.dataframe(style_scouting_dataframe(arsen[show_cols].set_index("Pitch").round(1), context="pitching"), use_container_width=True)
 
                 z1, z2, z3, z4 = st.columns(4)
@@ -15269,7 +15358,11 @@ def _compute_ai_metric(filtered: pd.DataFrame, metric: str):
 
     if metric == "avg_loc":
         if "Loc+" not in filtered.columns: return "No Loc+ data.", None
-        return f"**{filtered['Loc+'].dropna().mean():.0f}** avg Loc+ ({n} pitches)", None
+        return f"**{filtered['Loc+'].dropna().mean():.1f}** avg Loc+ ({n} pitches)", None
+
+    if metric == "avg_pitching":
+        if "Pitching+" not in filtered.columns: return "No Pitching+ data.", None
+        return f"**{filtered['Pitching+'].dropna().mean():.1f}** avg Pitching+ ({n} pitches)", None
 
     if metric == "pitch_count":
         tbl = None
@@ -15319,7 +15412,9 @@ def _compute_ai_metric(filtered: pd.DataFrame, metric: str):
     if "Stuff+" in filtered.columns:
         rows.append({"Stat": "Stuff+", "Value": f"{filtered['Stuff+'].dropna().mean():.0f}"})
     if "Loc+"   in filtered.columns:
-        rows.append({"Stat": "Loc+",   "Value": f"{filtered['Loc+'].dropna().mean():.0f}"})
+        rows.append({"Stat": "Loc+",   "Value": f"{filtered['Loc+'].dropna().mean():.1f}"})
+    if "Pitching+" in filtered.columns:
+        rows.append({"Stat": "Pitching+", "Value": f"{filtered['Pitching+'].dropna().mean():.1f}"})
     rows.append({"Stat": "Pitches", "Value": str(n)})
     return f"Full breakdown ({n} pitches):", pd.DataFrame(rows) if rows else None
 
@@ -15355,7 +15450,7 @@ Columns available:
 - RelSpeed: pitch velo | ExitSpeed: EV on BIP | Angle: launch angle
 - KorBB: "Strikeout" or "Walk" | PitchCall: StrikeCalled, StrikeSwinging, Ball, InPlay, FoulBall
 - PitcherThrows / BatterSide: Right or Left | Balls / Strikes: count
-- Stuff+ / Loc+: pitcher model scores (100 = average) | SpinRate
+- Stuff+ / Loc+ / Pitching+: pitcher model scores (100 = average) | SpinRate
 
 Pitch type mapping (accept plurals, abbreviations):
   fastball/four-seam → Fastball or FourSeamFastBall
@@ -15364,7 +15459,7 @@ Pitch type mapping (accept plurals, abbreviations):
   change/changeup → ChangeUp | splitter/split → Splitter
 
 Valid metrics: avg_ev, max_ev, hard_hit_pct, barrel_pct, whiff_pct, csw_pct,
-  k_pct, bb_pct, avg_velo, max_velo, avg_stuff, avg_loc, pitch_count,
+  k_pct, bb_pct, avg_velo, max_velo, avg_stuff, avg_loc, avg_pitching, pitch_count,
   usage_pct, fps_pct, avg_spin, all_stats
 
 Return ONLY this JSON (no markdown):
@@ -15558,7 +15653,7 @@ def main():
         "Game Review": ["Game Review"],
         "Reports": ["Postgame Summary", "Season Summary", "Pitcher Profile",
                     "Percentile Cards", "Hitter Percentile Cards"],
-        "Leaderboards": ["Stuff+", "Location+", "Pitch Efficiency", "Pitch-Type Leaderboards", "Contact Quality", "HR Distance"],
+        "Leaderboards": ["Stuff+", "Location+", "Pitching+", "Pitch Efficiency", "Pitch-Type Leaderboards", "Contact Quality", "HR Distance"],
         "Development": ["Pitcher Advanced Info", "Season Grade Trends", "Hitter Advanced Info"],
         "Practice": ["Bullpen Review", "Batting Practice", "Intersquad Leaderboard"],
         "Scouting Zone": ["Player Reports"],
@@ -15602,6 +15697,8 @@ def main():
         stuff_leaderboard_page()
     elif page == "Location+":
         location_leaderboard_page()
+    elif page == "Pitching+":
+        pitching_leaderboard_page()
     elif page == "Pitch Efficiency":
         pitch_efficiency_leaderboard_page()
     elif page == "Pitch-Type Leaderboards":
