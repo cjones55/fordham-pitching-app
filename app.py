@@ -2454,13 +2454,45 @@ def _practice_file_section(path: Path) -> str:
     return stem.split("__", 1)[0].replace("_", " ")
 
 
+# Prospect camp BP is saved as batting_practice__CAMP__<file>.csv. It gets its own
+# CAMP dashboard on the BP page and stays out of the team BP view.
+CAMP_SECTION = "CAMP"
+
+# TrackMan operators typed some camp hitters differently between sessions; map
+# each spelling to one name so a prospect's swings combine.
+CAMP_BATTER_ALIASES = {
+    "Lojan, Josh": "Lojan, Joshua",
+    "Conte, H": "Conte, Hudson",
+    "Grizzanti, Sam": "Grizzanti, Samuel",
+    "Fitzhugh, W": "Fitzhugh, Wilder",
+    "Bishop, A": "Bishop, Anthony",
+    "Capozzalo, L": "Capozzalo, Lukas",
+    "Greenlund-Carabello, Eric": "Greenlund-Caraball, Eric",
+    "Hollander, J": "Hollander, Jackson",
+    "Foley, J": "Folley, J",
+    "Lopez, B": "Lopez, Brandon",
+    "Goltry, G": "Goltry, Grant",
+    "Garvin, T": "Gavin, Tre",
+    "Newman, J": "Newman, Jack",
+    "Stern, E": "Stern, Ethan",
+    "D'Amico, N": "D'Amico, Nicky",
+    "Taylor, D": "Taylor, Dakon",
+    "Maryott, B": "Maryott, Brennan",
+}
+
+
+def is_camp_practice_file(path: Path) -> bool:
+    return _practice_file_section(Path(path)).strip().upper() == CAMP_SECTION
+
+
 def _bp_file_label(path: Path) -> str:
     """'2026-09-21 (BP-2)' for TrackMan BP exports; falls back to the file label."""
     match = re.search(r"(20\d{2})(\d{2})(\d{2}).*?\bBP-(\d+)", path.name)
     if not match:
         return _practice_file_label(path)
     y, m, d, n = match.groups()
-    return f"{y}-{m}-{d}" + (f" (BP-{n})" if n != "1" else "")
+    label = f"{y}-{m}-{d}" + (f" (BP-{n})" if n != "1" else "")
+    return f"{label} · CAMP" if is_camp_practice_file(path) else label
 
 
 def _practice_file_date_label(path: Path) -> str:
@@ -12876,7 +12908,8 @@ def batting_practice_page():
     with st.expander("Upload batting practice CSVs", expanded=True):
         upload_cols = st.columns([1, 1.8])
         with upload_cols[0]:
-            session_label = st.text_input("Session Label", placeholder="Optional: May 1 BP", key="bp_upload_label")
+            session_label = st.text_input("Session Label", placeholder="Optional: May 1 BP", key="bp_upload_label",
+                                          help="Type CAMP to file prospect camp sessions under the CAMP dashboard.")
         with upload_cols[1]:
             uploaded = st.file_uploader(
                 "Batting Practice TrackMan CSV files",
@@ -12896,21 +12929,39 @@ def batting_practice_page():
         st.info("Upload batting practice TrackMan CSVs above to build the review.")
         return
 
+    bp_view = st.radio(
+        "BP View",
+        ["Team BP", CAMP_SECTION],
+        horizontal=True,
+        key="bp_view",
+        help="CAMP shows prospect camp sessions only. Team BP leaves them out.",
+    )
+    is_camp_view = bp_view == CAMP_SECTION
+    view_key = "camp" if is_camp_view else "team"
     bp_files = [
         path for path in get_practice_csv_files()
         if _practice_session_type_from_name(path) == "Batting Practice"
+        and is_camp_practice_file(path) == is_camp_view
     ]
+    if not bp_files:
+        st.info("No prospect camp BP sessions yet." if is_camp_view else "No team BP sessions yet.")
+        return
+    if is_camp_view:
+        st.caption("Prospect camp sessions only. These hitters aren't on the Fordham roster, so none of this feeds team BP.")
     selected_files = st.multiselect(
         "Batting Practice Sessions",
         bp_files,
         default=bp_files,
         format_func=_bp_file_label,
+        key=f"bp_sessions_{view_key}",
     )
     if not selected_files:
         st.warning("Select at least one batting practice session.")
         return
 
     df = prepare_practice_data(selected_files)
+    if is_camp_view and "Batter" in df.columns:
+        df["Batter"] = df["Batter"].astype(str).str.strip().replace(CAMP_BATTER_ALIASES)
     tracked_rows = len(df)
     df = filter_batting_practice_rows(df)
     if df.empty:
@@ -12930,7 +12981,7 @@ def batting_practice_page():
     else:
         st.caption(f"BP contact filter kept {len(df):,} hitter-contact rows from {tracked_rows:,} tracked rows.")
 
-    df = apply_date_range_filter(df, "batting_practice")
+    df = apply_date_range_filter(df, f"batting_practice_{view_key}")
     if df.empty:
         st.warning("No batting practice contact found in the selected date range.")
         return
@@ -12939,7 +12990,7 @@ def batting_practice_page():
     df = add_contact_quality(df)
 
     st.subheader("Contact Quality Leaderboard")
-    min_bip = st.slider("Minimum BIP", min_value=1, max_value=100, value=5, step=1)
+    min_bip = st.slider("Minimum BIP", min_value=1, max_value=100, value=5, step=1, key=f"bp_min_bip_{view_key}")
     board = _practice_hitter_contact_leaderboard(df, "Batter")
     basic_board = _practice_hitter_basic_stats(df)
     if not board.empty and not basic_board.empty:
@@ -12959,7 +13010,7 @@ def batting_practice_page():
     hitters = sorted(df["Batter"].dropna().astype(str).unique()) if "Batter" in df.columns else []
     if not hitters:
         return
-    hitter = st.selectbox("Hitter", hitters, key="bp_hitter")
+    hitter = st.selectbox("Hitter", hitters, key=f"bp_hitter_{view_key}")
     hdf = df[df["Batter"].astype(str) == hitter].copy()
 
     c1, c2, c3, c4 = st.columns(4)
